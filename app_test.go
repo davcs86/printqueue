@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -150,8 +151,10 @@ func cookie(r *http.Response, name string) *http.Cookie {
 }
 
 // begin starts a sign-in and sets the claims a member of the group gets.
-func (f *fixture) begin() (url.Values, *http.Cookie) {
-	res := f.do("GET", "/auth/sign-in", nil, "")
+func (f *fixture) begin() (url.Values, *http.Cookie) { return f.beginAt("/auth/sign-in") }
+
+func (f *fixture) beginAt(path string) (url.Values, *http.Cookie) {
+	res := f.do("GET", path, nil, "")
 	to, err := url.Parse(res.Header.Get("Location"))
 	if err != nil || res.StatusCode != http.StatusFound {
 		f.t.Fatalf("sign-in: %d %v", res.StatusCode, err)
@@ -251,15 +254,16 @@ func TestNothingWithoutASession(t *testing.T) {
 	forged.Value = good.Value[:len(good.Value)-2] + "AA"
 	swapped := &http.Cookie{Name: sessionCookie, Value: loginC.Value}
 	for name, c := range map[string]*http.Cookie{"none": nil, "forged": &forged, "a login cookie": swapped, "text": {Name: sessionCookie, Value: "x"}} {
-		for _, path := range []string{"/", "/add", "/printers/office/remove"} {
+		for path, signIn := range map[string]string{"/": "/auth/sign-in", "/?jobs=office": "/auth/sign-in", "/add": "/auth/sign-in?to=%2Fadd",
+			"/printers/office/remove": "/auth/sign-in?to=%2Fprinters%2Foffice%2Fremove"} {
 			var cookies []*http.Cookie
 			if c != nil {
 				cookies = append(cookies, c)
 			}
-			if res := f.do("GET", path, nil, "", cookies...); res.StatusCode != 302 || res.Header.Get("Location") != "/auth/sign-in" {
-				t.Errorf("%s: GET %s: %d", name, path, res.StatusCode)
+			if res := f.do("GET", path, nil, "", cookies...); res.StatusCode != 302 || res.Header.Get("Location") != signIn {
+				t.Errorf("%s: GET %s: %d %s", name, path, res.StatusCode, res.Header.Get("Location"))
 			}
-			if path == "/" {
+			if strings.HasPrefix(path, "/?") || path == "/" {
 				continue
 			}
 			if res := f.do("POST", path, url.Values{"name": {"a"}, "address": {"192.0.2.1"}}, origin, cookies...); res.StatusCode != 401 {
@@ -273,6 +277,144 @@ func TestNothingWithoutASession(t *testing.T) {
 	}
 	if len(f.agent.calls) != 0 {
 		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestSignInLeadsBackToThreePagesOnly(t *testing.T) {
+	f := setup(t)
+	for to, want := range map[string]string{
+		"/":    "/",
+		"/add": "/add",
+		"/add?name=office-2&address=192.168.1.30&x=1": "/add?address=192.168.1.30&name=office-2",
+		"/add?name=" + strings.Repeat("a", 33):        "/add",
+		"/printers/office/remove":                     "/printers/office/remove",
+		"/printers/office/remove?x=1":                 "/printers/office/remove",
+		"/printers/Office/remove":                     "/",
+		"/printers/a%2F..%2Fb/remove":                 "/",
+		"/printers//remove":                           "/",
+		"/?jobs=office":                               "/",
+		"office/remove":                               "/",
+		"/signed-out":                                 "/",
+		"add":                                         "/",
+		"https://evil.example.com/add":                "/",
+		"//evil.example.com/add":                      "/",
+		"//evil.example.com/printers/office/remove":   "/",
+		`/\evil.example.com/add`:                      "/",
+		"https:/add":                                  "/",
+		"javascript:alert(1)":                         "/",
+		"/add\r\nSet-Cookie: x=y":                     "/",
+	} {
+		q, c := f.beginAt("/auth/sign-in?" + url.Values{"to": {to}}.Encode())
+		if res := f.finish(q.Get("state"), "good", c); res.StatusCode != 303 || res.Header.Get("Location") != want {
+			t.Errorf("%q leads to %d %q", to, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+}
+
+func TestAnEndedSessionKeepsWhatWasTyped(t *testing.T) {
+	f := setup(t)
+	for path, signIn := range map[string]string{"/add": "/auth/sign-in?to=%2Fadd%3Faddress%3D192.0.2.9%26name%3DDen%2B1",
+		"/printers/office/remove": "/auth/sign-in?to=%2Fprinters%2Foffice%2Fremove"} {
+		res := f.do("POST", path, url.Values{"name": {"Den 1"}, "address": {"192.0.2.9"}}, origin)
+		if err := inOrder(body(res), "<h1>Your session ended, sign in again.</h1>", "<p>Nothing was changed.</p>", `<a class="button" href="`+signIn+`">Sign in</a>`); err != nil || res.StatusCode != 401 {
+			t.Errorf("%s: %d %v", path, res.StatusCode, err)
+		}
+	}
+	page := body(f.do("GET", "/add?address=192.0.2.9&name=Den+1", nil, "", f.session()))
+	if !strings.Contains(field(t, page, "name"), `value="Den 1"`) || !strings.Contains(field(t, page, "address"), `value="192.0.2.9"`) || marked(t, page, "name") != "" {
+		t.Errorf("the form is not filled in: %s", page)
+	}
+}
+
+const someoneElse = `href="/auth/sign-in?other=1">Sign in as someone else</a>`
+
+func TestAPersonWhoIsRefusedCanSignInAsSomeoneElse(t *testing.T) {
+	f := setup(t)
+	q, c := f.begin()
+	f.sso.claims["groups"], f.sso.claims["preferred_username"] = []string{"other"}, "morgan"
+	page := body(f.finish(q.Get("state"), "good", c))
+	if err := inOrder(page, "<h1>Not allowed</h1>", "<p>You are signed in as morgan. Only members of the group printqueue can use this page. Ask the person who runs it to add you.</p>", someoneElse); err != nil ||
+		strings.Contains(page, ">Printers</a>") {
+		t.Errorf("not allowed: %s", page)
+	}
+	q, c = f.begin()
+	page = body(f.do("GET", callbackPath+"?"+url.Values{"state": {q.Get("state")}, "error": {"access_denied"}}.Encode(), nil, "", c))
+	if err := inOrder(page, "<h1>Not signed in</h1>", "<p>The sign-in server did not let this account in. Only members of the group printqueue can use this page. Ask the person who runs it to add you.</p>", someoneElse); err != nil ||
+		strings.Contains(page, ">Sign in</a>") {
+		t.Errorf("refused: %s", page)
+	}
+	if q.Has("prompt") {
+		t.Error("an ordinary sign-in asks for the password again")
+	}
+	if q, _ := f.beginAt("/auth/sign-in?other=1"); q.Get("prompt") != "login" {
+		t.Errorf("another person: %v", q)
+	}
+}
+
+func TestSigningOutHoldsInEveryTab(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	res := f.do("POST", "/sign-out", nil, origin, c)
+	marker := cookie(res, signedOutCookie)
+	if res.StatusCode != 303 || res.Header.Get("Location") != "/signed-out" || cookie(res, sessionCookie) != nil || marker == nil {
+		t.Fatalf("sign out: %d %v", res.StatusCode, res.Cookies())
+	}
+	if marker.MaxAge != 365*24*60*60 || !marker.Secure || !marker.HttpOnly || marker.SameSite != http.SameSiteLaxMode || marker.Path != "/" || marker.Domain != "" {
+		t.Errorf("marker: %+v", marker)
+	}
+	for path, want := range map[string]string{"/": "/signed-out", "/?jobs=office": "/signed-out", "/add": "/signed-out?to=%2Fadd"} {
+		if res := f.do("GET", path, nil, "", marker); res.StatusCode != 302 || res.Header.Get("Location") != want {
+			t.Errorf("GET %s: %d %s", path, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+	if res := f.do("POST", "/add", nil, origin, marker); res.StatusCode != 401 {
+		t.Errorf("POST /add: %d", res.StatusCode)
+	}
+	for path, signIn := range map[string]string{"/signed-out": "/auth/sign-in", "/signed-out?to=%2Fadd": "/auth/sign-in?to=%2Fadd", "/signed-out?to=https%3A%2F%2Fevil.example.com": "/auth/sign-in"} {
+		page := body(f.do("GET", path, nil, "", marker))
+		if err := inOrder(page, "<h1>Signed out</h1>", "<p>You are signed out of Print queue. The sign-in server may still know you on this device.</p>",
+			`<a class="button" href="`+signIn+`">Sign in</a>`, `<a class="button quiet" `+someoneElse); err != nil || strings.Contains(page, "http-equiv") {
+			t.Errorf("%s: %v in %s", path, err, page)
+		}
+	}
+	if res := f.do("GET", "/signed-out", nil, "", marker, c); res.StatusCode != 302 || res.Header.Get("Location") != "/" {
+		t.Errorf("signed out with a session: %d", res.StatusCode)
+	}
+	cleared := func(res *http.Response) bool {
+		return slices.ContainsFunc(res.Cookies(), func(c *http.Cookie) bool { return c.Name == signedOutCookie && c.MaxAge < 0 })
+	}
+	if res := f.do("GET", "/auth/sign-in", nil, "", marker); cleared(res) {
+		t.Error("starting to sign in undoes the sign-out")
+	}
+	q, login := f.begin()
+	if res := f.finish(q.Get("state"), "bad", login); cleared(res) {
+		t.Error("a sign-in that failed undoes the sign-out")
+	}
+	q, login = f.begin()
+	if res := f.finish(q.Get("state"), "good", login); !cleared(res) || cookie(res, sessionCookie) == nil {
+		t.Errorf("a sign-in leaves the marker: %v", res.Cookies())
+	}
+}
+
+func TestMessagePagesKeepThePerson(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const person = `<span class="meta">alice</span> <button class="quiet">Sign out</button>`
+	for _, tc := range []struct{ method, path, from string }{{"GET", "/nope", ""}, {"GET", "/printers/nope/remove", ""}, {"POST", "/printers/No/remove", origin}, {"POST", "/add", "https://evil.example.com"}} {
+		if page := body(f.do(tc.method, tc.path, nil, tc.from, c)); !strings.Contains(page, person) {
+			t.Errorf("%s %s: %s", tc.method, tc.path, page)
+		}
+	}
+	f.agent.reply = answer(500, "{}")
+	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, person) {
+		t.Errorf("the print server is down: %s", page)
+	}
+	if page := body(f.do("GET", "/nope", nil, "")); strings.Contains(page, "Sign out") {
+		t.Error("a page for nobody has a Sign out button")
+	}
+	f.app.now = func() time.Time { return time.Now().Add(sessionLength + time.Second) }
+	if page := body(f.do("GET", "/nope", nil, "", c)); strings.Contains(page, "alice") {
+		t.Error("a session that has ended still names the person")
 	}
 }
 

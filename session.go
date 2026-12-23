@@ -18,6 +18,9 @@ const (
 	// Someone taken out of the group keeps the page this long at most.
 	sessionLength = 8 * time.Hour
 	loginLength   = 10 * time.Minute
+	// Says that the person signed out here; it is long because a tab on a sleeping device may refresh much later.
+	signedOutCookie = "__Host-signed-out"
+	signedOutLength = 365 * 24 * time.Hour
 )
 
 type session struct {
@@ -29,7 +32,9 @@ type login struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
-	Expires  int64  `json:"e"`
+	// To is where to go afterwards, from returnTo; empty for the list.
+	To      string `json:"t,omitempty"`
+	Expires int64  `json:"e"`
 }
 
 var errCookie = errors.New("no valid cookie")
@@ -55,8 +60,7 @@ func (s sealer) set(w http.ResponseWriter, name string, value any, length time.D
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{Name: name, Value: base64.RawURLEncoding.EncodeToString(s.aead.Seal(nil, nil, data, []byte(name))),
-		Path: "/", MaxAge: int(length.Seconds()), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	setCookie(w, name, base64.RawURLEncoding.EncodeToString(s.aead.Seal(nil, nil, data, []byte(name))), int(length.Seconds()))
 	return nil
 }
 
@@ -76,8 +80,10 @@ func (s sealer) get(r *http.Request, name string, out any) error {
 	return json.Unmarshal(plain, out)
 }
 
-func clearCookie(w http.ResponseWriter, name string) {
-	http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+func clearCookie(w http.ResponseWriter, name string) { setCookie(w, name, "", -1) }
+
+func setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 func randomText() string { return rand.Text() }

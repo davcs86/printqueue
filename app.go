@@ -51,22 +51,29 @@ func (a *app) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /auth/sign-in", a.signIn)
 	mux.HandleFunc("GET "+callbackPath, a.callback)
-	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, _ *http.Request) {
-		a.message(w, http.StatusOK, "Signed out", "", true)
+	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) {
+		if a.user(r) != "" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		a.message(w, r, http.StatusOK, view{Title: "Signed out", SignIn: withReturn("/auth/sign-in", askedReturn(r)), Other: true,
+			Text: "You are signed out of Print queue. The sign-in server may still know you on this device."})
 	})
 	mux.HandleFunc("POST /sign-out", a.sameOrigin(func(w http.ResponseWriter, r *http.Request) {
 		clearCookie(w, sessionCookie)
+		setCookie(w, signedOutCookie, "1", int(signedOutLength.Seconds()))
 		http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 	}))
 	mux.HandleFunc("GET /{$}", a.signedIn(a.printers))
-	mux.HandleFunc("GET /add", a.signedIn(func(w http.ResponseWriter, _ *http.Request, user string) {
-		a.render(w, http.StatusOK, "add", view{Title: "Add a printer", User: user})
+	mux.HandleFunc("GET /add", a.signedIn(func(w http.ResponseWriter, r *http.Request, user string) {
+		q := r.URL.Query()
+		a.render(w, http.StatusOK, "add", view{Title: "Add a printer", User: user, Name: q.Get("name"), Address: q.Get("address")})
 	}))
 	mux.HandleFunc("POST /add", a.sameOrigin(a.signedIn(a.add)))
 	mux.HandleFunc("GET /printers/{name}/remove", a.signedIn(a.confirmRemove))
 	mux.HandleFunc("POST /printers/{name}/remove", a.sameOrigin(a.signedIn(a.remove)))
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		a.message(w, http.StatusNotFound, "No such page", "", false)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		a.message(w, r, http.StatusNotFound, view{Title: "No such page"})
 	})
 	return headers(mux)
 }
@@ -88,25 +95,40 @@ func headers(next http.Handler) http.Handler {
 func (a *app) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != a.c.origin {
-			a.message(w, http.StatusForbidden, "Refused", "The form did not come from this page.", false)
+			a.message(w, r, http.StatusForbidden, view{Title: "Refused", Text: "The form did not come from this page."})
 			return
 		}
 		next(w, r)
 	}
 }
 
+// user is the person of a valid session, or "".
+func (a *app) user(r *http.Request) string {
+	var s session
+	if err := a.sealer.get(r, sessionCookie, &s); err != nil || s.Expires <= a.now().Unix() {
+		return ""
+	}
+	return s.User
+}
+
 func (a *app) signedIn(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var s session
-		if err := a.sealer.get(r, sessionCookie, &s); err != nil || s.User == "" || s.Expires <= a.now().Unix() {
-			if r.Method != http.MethodGet {
-				a.message(w, http.StatusUnauthorized, "Signed out", "Nothing was changed.", true)
-				return
-			}
-			http.Redirect(w, r, "/auth/sign-in", http.StatusFound)
+		if user := a.user(r); user != "" {
+			next(w, r, user)
 			return
 		}
-		next(w, r, s.User)
+		_ = r.ParseForm()
+		to := returnTo(r.URL.Path, r.Form)
+		if r.Method != http.MethodGet {
+			a.message(w, r, http.StatusUnauthorized, view{Title: "Your session ended, sign in again.", Text: "Nothing was changed.", SignIn: withReturn("/auth/sign-in", to)})
+			return
+		}
+		// Not straight to the sign-in server after a sign-out: it still knows the person and would undo it.
+		if _, err := r.Cookie(signedOutCookie); err == nil {
+			http.Redirect(w, r, withReturn("/signed-out", to), http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, withReturn("/auth/sign-in", to), http.StatusFound)
 	}
 }
 
@@ -163,7 +185,9 @@ type view struct {
 	Name, Address           string
 	NameError, AddressError string
 	Text                    string
-	SignIn                  bool
+	// SignIn is the address of the button "Sign in"; Other adds "Sign in as someone else".
+	SignIn string
+	Other  bool
 }
 
 func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
@@ -253,20 +277,20 @@ func (a *app) add(w http.ResponseWriter, r *http.Request, user string) {
 func (a *app) confirmRemove(w http.ResponseWriter, r *http.Request, user string) {
 	l, err := a.list(r)
 	if err != nil {
-		a.message(w, http.StatusBadGateway, "Can't reach the print server", "Nothing was changed.", false)
+		a.message(w, r, http.StatusBadGateway, view{Title: "Can't reach the print server", Text: "Nothing was changed."})
 		return
 	}
 	if p, listed := l.find(r.PathValue("name")); listed {
 		a.render(w, http.StatusOK, "remove", view{Title: "Remove " + p.Name + "?", User: user, Printer: p})
 		return
 	}
-	a.message(w, http.StatusNotFound, "No such printer", "", false)
+	a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
 }
 
 func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 	name := r.PathValue("name")
 	if !validName.MatchString(name) {
-		a.message(w, http.StatusNotFound, "No such printer", "", false)
+		a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
 		return
 	}
 	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
@@ -295,13 +319,14 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 	a.render(w, http.StatusBadGateway, "remove", v)
 }
 
-func (a *app) message(w http.ResponseWriter, status int, title, text string, signIn bool) {
-	a.render(w, status, "message", view{Title: title, Text: text, SignIn: signIn})
+func (a *app) message(w http.ResponseWriter, r *http.Request, status int, v view) {
+	v.User = a.user(r)
+	a.render(w, status, "message", v)
 }
 
-func (a *app) fail(w http.ResponseWriter, err error) {
+func (a *app) fail(w http.ResponseWriter, r *http.Request, err error) {
 	a.log.Error("internal", "error", err.Error())
-	a.message(w, http.StatusInternalServerError, "Something went wrong", "", false)
+	a.message(w, r, http.StatusInternalServerError, view{Title: "Something went wrong"})
 }
 
 func (a *app) render(w http.ResponseWriter, status int, page string, v view) {
