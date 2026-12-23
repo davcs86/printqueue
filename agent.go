@@ -49,6 +49,15 @@ type listing struct {
 	Printers []printer `json:"printers"`
 }
 
+func (l listing) find(name string) (printer, bool) {
+	for _, p := range l.Printers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return printer{}, false
+}
+
 // agentError is a refusal by the agent; code is one of its fixed words.
 type agentError struct{ code string }
 

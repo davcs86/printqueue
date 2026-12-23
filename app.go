@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -107,24 +108,82 @@ func (a *app) signedIn(next func(http.ResponseWriter, *http.Request, string)) ht
 	}
 }
 
+// place is what the list's address says; the refresh and every link that stays on the list are built from it.
+type place struct {
+	Jobs, Added, Removed string
+	Stopped              bool
+}
+
+func placeOf(r *http.Request) place {
+	q := r.URL.Query()
+	name := func(key string) string {
+		if value := q.Get(key); validName.MatchString(value) {
+			return value
+		}
+		return ""
+	}
+	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Stopped: q.Get("refresh") == "off"}
+}
+
+func (p place) String() string {
+	q := url.Values{}
+	for key, name := range map[string]string{"jobs": p.Jobs, "added": p.Added, "removed": p.Removed} {
+		if name != "" {
+			q.Set(key, name)
+		}
+	}
+	if p.Stopped {
+		q.Set("refresh", "off")
+	}
+	if len(q) == 0 {
+		return "/"
+	}
+	return "/?" + q.Encode()
+}
+
+// WithJobs is the same place with the last jobs of one printer open, or with "" of none.
+func (p place) WithJobs(name string) place {
+	p.Jobs = name
+	return p
+}
+
 type view struct {
 	Title, User, Error string
-	Refresh            int
-	Listing            listing
-	Server             string
-	Printer            printer
-	Name, Address      string
-	Text               string
-	SignIn             bool
+	// Refresh is the address the page opens again by itself; empty when it does not.
+	Refresh       string
+	StopOrStart   place
+	Place         place
+	Done          string
+	Listing       listing
+	Server        string
+	Printer       printer
+	Name, Address string
+	Text          string
+	SignIn        bool
 }
 
 func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
-	v := view{Title: "Printers", User: user, Refresh: 10, Server: a.c.printServer}
-	status := http.StatusOK
+	here := placeOf(r)
+	v := view{Title: "Printers", User: user, Place: here, Server: a.c.printServer}
+	status, next := http.StatusOK, here
+	next.Stopped = false
 	var err error
 	if v.Listing, err = a.agent.list(r.Context()); err != nil {
 		a.log.Error("list", "error", err.Error())
-		status, v.Error = http.StatusBadGateway, "Can't reach the print server. This page tries again every 10 seconds."
+		status, v.Error = http.StatusBadGateway, "Can't reach the print server."
+	} else {
+		next.Added, next.Removed = "", ""
+		if _, listed := v.Listing.find(here.Added); listed {
+			v.Done = here.Added + " is added."
+		} else if _, listed := v.Listing.find(here.Removed); here.Removed != "" && !listed {
+			v.Done = here.Removed + " is removed."
+		}
+	}
+	if here.Stopped {
+		v.StopOrStart = next
+	} else {
+		v.Refresh, v.StopOrStart = next.String(), here
+		v.StopOrStart.Stopped = true
 	}
 	slices.SortStableFunc(v.Listing.Printers, func(x, y printer) int {
 		if needsHand(x) != needsHand(y) {
@@ -146,7 +205,7 @@ func (a *app) add(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	a.log.Info("add", "user", user, "printer", name, "address", address)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, place{Added: name}.String(), http.StatusSeeOther)
 }
 
 func (a *app) confirmRemove(w http.ResponseWriter, r *http.Request, user string) {
@@ -156,11 +215,9 @@ func (a *app) confirmRemove(w http.ResponseWriter, r *http.Request, user string)
 		a.message(w, http.StatusBadGateway, "Can't reach the print server", "Nothing was changed.", false)
 		return
 	}
-	for _, p := range l.Printers {
-		if p.Name == r.PathValue("name") {
-			a.render(w, http.StatusOK, "remove", view{Title: "Remove " + p.Name + "?", User: user, Printer: p})
-			return
-		}
+	if p, listed := l.find(r.PathValue("name")); listed {
+		a.render(w, http.StatusOK, "remove", view{Title: "Remove " + p.Name + "?", User: user, Printer: p})
+		return
 	}
 	a.message(w, http.StatusNotFound, "No such printer", "", false)
 }
@@ -177,7 +234,7 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 		return
 	}
 	a.log.Info("remove", "user", user, "printer", name)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
 }
 
 func (a *app) message(w http.ResponseWriter, status int, title, text string, signIn bool) {

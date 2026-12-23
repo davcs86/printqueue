@@ -291,10 +291,10 @@ func TestAnotherSitesFormIsRefused(t *testing.T) {
 
 func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
 	f := setup(t)
-	res := f.do("GET", "/", nil, "", f.session())
+	res := f.do("GET", "/?jobs=office", nil, "", f.session())
 	page := body(res)
 	for _, want := range []string{"ipp://print.ts.example.com<wbr>/printers/<wbr>office", "Out of paper", "&lt;script&gt;x&lt;/script&gt;", ">1 waiting<",
-		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10"`, "/printers/office/remove"} {
+		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10;url=/?jobs=office"`, "/printers/office/remove"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -374,11 +374,66 @@ func TestPrintersThatNeedAHandComeFirst(t *testing.T) {
 	}
 }
 
+func TestTheListsAddressSaysWhatItShowsAndWhereTheRefreshGoes(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const refresh, stop, start = `<meta http-equiv="refresh" content="10;url=%s">`, `Refreshes every 10 seconds. <a class="link" href="%s">Stop refreshing</a>`,
+		`Not refreshing. <a class="link" href="%s">Start refreshing</a>`
+	const added, removed, open = `role="status">office is added.</p>`, `role="status">photo is removed.</p>`, "3 pages"
+	const cannot, add = `role="alert">Can&#39;t reach the print server.</p>`, `href="/add"`
+	for _, tc := range []struct {
+		path         string
+		down         bool
+		target       string
+		line, change string
+		want, not    []string
+	}{
+		{path: "/", target: "/", line: stop, change: "/?refresh=off", want: []string{add, `href="/?jobs=office#p-office">Last 1 job</a>`}, not: []string{open, "role="}},
+		{path: "/?jobs=office", target: "/?jobs=office", line: stop, change: "/?jobs=office&amp;refresh=off", want: []string{open, `href="/#p-office">Hide</a>`}},
+		{path: "/?jobs=photo", target: "/?jobs=photo", line: stop, change: "/?jobs=photo&amp;refresh=off", not: []string{open}},
+		{path: "/?added=office", target: "/", line: stop, change: "/?added=office&amp;refresh=off", want: []string{added, `href="/?added=office&amp;jobs=office#p-office"`}},
+		{path: "/?added=office&jobs=office", target: "/?jobs=office", line: stop, change: "/?added=office&amp;jobs=office&amp;refresh=off", want: []string{added, open, `href="/?added=office#p-office">Hide</a>`}},
+		{path: "/?added=photo", target: "/", line: stop, change: "/?added=photo&amp;refresh=off", not: []string{"is added", "role="}},
+		{path: "/?removed=photo", target: "/", line: stop, change: "/?refresh=off&amp;removed=photo", want: []string{removed}},
+		{path: "/?removed=office", target: "/", line: stop, change: "/?refresh=off&amp;removed=office", not: []string{"is removed", "role="}},
+		{path: "/?refresh=off", line: start, change: "/", want: []string{`href="/?jobs=office&amp;refresh=off#p-office"`}},
+		{path: "/?jobs=office&refresh=off&removed=photo", line: start, change: "/?jobs=office", want: []string{open, removed, `href="/?refresh=off&amp;removed=photo#p-office">Hide</a>`}},
+		{path: "/?added=%3Cscript%3E&jobs=..%2Fx&refresh=on&to=https://evil.example.com", target: "/", line: stop, change: "/?refresh=off", not: []string{"%3Cscript", "evil", "..", "role="}},
+		{path: "/", down: true, target: "/", line: stop, change: "/?refresh=off", want: []string{cannot}, not: []string{add, "No printers yet"}},
+		{path: "/?added=office&jobs=office", down: true, target: "/?added=office&amp;jobs=office", line: stop, change: "/?added=office&amp;jobs=office&amp;refresh=off", want: []string{cannot}, not: []string{"is added", add}},
+		{path: "/?refresh=off&removed=photo", down: true, line: start, change: "/?removed=photo", want: []string{cannot}, not: []string{"is removed", add}},
+	} {
+		if f.agent.reply = nil; tc.down {
+			f.agent.reply = answer(500, `{}`)
+		}
+		page := body(f.do("GET", tc.path, nil, "", c))
+		want := append(tc.want, "Printers</h1>", fmt.Sprintf(tc.line, tc.change))
+		if tc.target != "" {
+			want = append(want, fmt.Sprintf(refresh, tc.target))
+		} else {
+			tc.not = append(tc.not, "http-equiv")
+		}
+		for _, text := range want {
+			if !strings.Contains(page, text) {
+				t.Errorf("%s, down %v: the page lacks %q", tc.path, tc.down, text)
+			}
+		}
+		for _, text := range tc.not {
+			if strings.Contains(page, text) {
+				t.Errorf("%s, down %v: the page has %q", tc.path, tc.down, text)
+			}
+		}
+		if err := inOrder(page, "Printers</h1>", " refreshing</a>", "</main>"); err != nil || strings.Contains(page, "role=") && inOrder(page, " refreshing</a>", "role=") != nil {
+			t.Errorf("%s, down %v: the refresh line is not under the title", tc.path, tc.down)
+		}
+	}
+}
+
 func TestAddAndRemove(t *testing.T) {
 	f := setup(t)
 	c := f.session()
-	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 {
-		t.Fatalf("add: %d", res.StatusCode)
+	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 || res.Header.Get("Location") != "/?added=den" {
+		t.Fatalf("add: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 job will be lost.") {
 		t.Error("the confirmation does not say what is lost")
@@ -386,8 +441,8 @@ func TestAddAndRemove(t *testing.T) {
 	if res := f.do("GET", "/printers/nope/remove", nil, "", c); res.StatusCode != 404 {
 		t.Errorf("confirming an unknown printer: %d", res.StatusCode)
 	}
-	if res := f.do("POST", "/printers/office/remove", nil, origin, c); res.StatusCode != 303 {
-		t.Fatalf("remove: %d", res.StatusCode)
+	if res := f.do("POST", "/printers/office/remove", nil, origin, c); res.StatusCode != 303 || res.Header.Get("Location") != "/?removed=office" {
+		t.Fatalf("remove: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 	if res := f.do("POST", "/printers/..%2Fx/remove", nil, origin, c); res.StatusCode != 404 {
 		t.Errorf("a name that is no name: %d", res.StatusCode)

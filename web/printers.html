@@ -1,8 +1,10 @@
 {{define "content"}}
-<div class="row"><h1>Printers</h1><a class="button" href="/add">Add a printer</a></div>
+<div class="row"><h1>Printers</h1>{{if not .Error}}<a class="button" href="/add">Add a printer</a>{{end}}</div>
+<p class="meta">{{if .Refresh}}Refreshes every 10 seconds. <a class="link" href="{{.StopOrStart}}">Stop refreshing</a>{{else}}Not refreshing. <a class="link" href="{{.StopOrStart}}">Start refreshing</a>{{end}}</p>
+{{if .Done}}<p class="done" role="status">{{.Done}}</p>{{end}}
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>
 {{else if not .Listing.Printers}}<p class="card">No printers yet. Add one by its address on the home network.</p>{{end}}
-{{$now := .Listing.Time}}{{$server := .Server}}
+{{$now := .Listing.Time}}{{$server := .Server}}{{$place := .Place}}
 {{range .Listing.Printers}}
 <section class="card" aria-labelledby="p-{{.Name}}">
 <div class="row">
@@ -19,9 +21,11 @@
 <ul>{{range .Jobs}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{capital .State}} · {{.User}}{{with ago $now .Created}} · {{.}}{{end}}</span></li>{{end}}</ul>
 {{else}}<p class="meta">Nothing waiting.</p>{{end}}
 {{if .Finished}}
-<details><summary>Last {{plural (len .Finished) "job" "jobs"}}</summary>
+{{if eq $place.Jobs .Name}}
+<div class="row"><h3>Last {{plural (len .Finished) "job" "jobs"}}</h3><a class="link" href="{{$place.WithJobs ""}}#p-{{.Name}}">Hide</a></div>
 <ul>{{range .Finished}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{capital .State}} · {{.User}}{{if .Pages}} · {{plural .Pages "page" "pages"}}{{end}}{{with ago $now .Finished}} · {{.}}{{end}}</span></li>{{end}}</ul>
-</details>{{end}}
+{{else}}<a class="link" href="{{$place.WithJobs .Name}}#p-{{.Name}}">Last {{plural (len .Finished) "job" "jobs"}}</a>{{end}}
+{{end}}
 {{if .Supplies}}<dl class="supplies">{{range .Supplies}}<dt>{{.Name}}</dt><dd>{{.Percent}}%</dd>{{end}}</dl>{{end}}
 <dl>
 <dt>Address to add on a device</dt><dd><code>ipp://{{$server}}<wbr>/printers/<wbr>{{.Name}}</code></dd>
@@ -30,5 +34,4 @@
 <p class="actions"><a class="danger" href="/printers/{{.Name}}/remove" aria-label="Remove {{.Name}}">Remove</a></p>
 </section>
 {{end}}
-<p class="meta">Refreshes every 10 seconds.</p>
 {{end}}
