@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+<title>{{.Title}} · Print queue</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+<a class="brand" href="/">Print queue</a>
+{{if .User}}<form method="post" action="/sign-out"><span class="meta">{{.User}}</span> <button class="quiet">Sign out</button></form>{{end}}
+</header>
+<main>
+{{template "content" .}}
+</main>
+</body>
+</html>

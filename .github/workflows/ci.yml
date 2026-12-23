@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - name: staticcheck
+        env:
+          GOTOOLCHAIN: local
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go test -race ./...
+
+  image:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/*.sh
+      - run: docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t printqueue:ci .
+      - run: scripts/smoke.sh printqueue:ci
+      - name: Push by commit, then move :main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/davcs86/printqueue
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag printqueue:ci "$image:$GITHUB_SHA"
+          docker push "$image:$GITHUB_SHA"
+          docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A re-run of an older commit must not move :main back.
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo ":main was not moved: $GITHUB_SHA is no longer main's head" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker tag printqueue:ci "$image:main"
+          docker push "$image:main"

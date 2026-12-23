@@ -1,0 +1,415 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc/oidctest"
+)
+
+const (
+	origin = "https://print.example.com"
+	secret = "0123456789abcdef0123456789abcdef"
+)
+
+// signInServer is a sign-in server that has already asked the person; claims are what its next ID token says.
+type signInServer struct {
+	*httptest.Server
+	mu        sync.Mutex
+	claims    map[string]any
+	challenge string
+	key       *rsa.PrivateKey
+	signer    *rsa.PrivateKey
+}
+
+func newSignInServer(t *testing.T) *signInServer {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &signInServer{key: key, signer: key}
+	keys := &oidctest.Server{PublicKeys: []oidctest.PublicKey{{PublicKey: key.Public(), KeyID: "k", Algorithm: "RS256"}}}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			keys.ServeHTTP(w, r)
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
+		id, password, _ := r.BasicAuth()
+		if id != "client" || password != "client-secret" || r.PostFormValue("code") != "good" ||
+			base64.RawURLEncoding.EncodeToString(sum[:]) != s.challenge {
+			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+			return
+		}
+		claims, _ := json.Marshal(s.claims)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":"a","token_type":"Bearer","id_token":%q}`, oidctest.SignIDToken(s.signer, "k", "RS256", string(claims)))
+	}))
+	keys.SetIssuer(s.URL)
+	t.Cleanup(s.Close)
+	return s
+}
+
+type fakeAgent struct {
+	*httptest.Server
+	mu    sync.Mutex
+	calls []string
+	reply func(w http.ResponseWriter, r *http.Request)
+}
+
+func newFakeAgent(t *testing.T) *fakeAgent {
+	f := &fakeAgent{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer "+secret {
+			t.Errorf("agent called without its token")
+		}
+		f.calls = append(f.calls, r.Method+" "+r.URL.Path+" "+string(body))
+		if f.reply != nil {
+			f.reply(w, r)
+			return
+		}
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"time":1000,"printers":[{"name":"office","model":"M","address":"192.0.2.76","state":"stopped","message":"",
+				"warnings":["media-empty-error"],"supplies":[{"name":"Black","percent":40}],
+				"jobs":[{"id":2,"title":"<script>x</script>","user":"alice","state":"waiting","created":400}],
+				"finished":[{"id":1,"title":null,"user":"bob","state":"done","created":null,"finished":990,"pages":3}]}]}`)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+type fixture struct {
+	t       *testing.T
+	app     *app
+	sso     *signInServer
+	agent   *fakeAgent
+	handler http.Handler
+	log     *bytes.Buffer
+}
+
+func setup(t *testing.T) *fixture {
+	f := &fixture{t: t, sso: newSignInServer(t), agent: newFakeAgent(t), log: &bytes.Buffer{}}
+	f.app = newApp(config{origin: origin, issuer: f.sso.URL, clientID: "client", clientSecret: "client-secret", group: "printqueue",
+		sealKey: secret, agentURL: f.agent.URL, agentToken: secret, printServer: "print.ts.example.com"}, slog.New(slog.NewJSONHandler(f.log, nil)))
+	f.handler = f.app.routes()
+	return f
+}
+
+func (f *fixture) do(method, path string, form url.Values, from string, cookies ...*http.Cookie) *http.Response {
+	r := httptest.NewRequest(method, origin+path, strings.NewReader(form.Encode()))
+	if method == http.MethodPost {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if from != "" {
+		r.Header.Set("Origin", from)
+	}
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	return w.Result()
+}
+
+func body(r *http.Response) string {
+	data, _ := io.ReadAll(r.Body)
+	return string(data)
+}
+
+func cookie(r *http.Response, name string) *http.Cookie {
+	for _, c := range r.Cookies() {
+		if c.Name == name && c.MaxAge > 0 {
+			return c
+		}
+	}
+	return nil
+}
+
+// begin starts a sign-in and sets the claims a member of the group gets.
+func (f *fixture) begin() (url.Values, *http.Cookie) {
+	res := f.do("GET", "/auth/sign-in", nil, "")
+	to, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || res.StatusCode != http.StatusFound {
+		f.t.Fatalf("sign-in: %d %v", res.StatusCode, err)
+	}
+	q := to.Query()
+	f.sso.challenge = q.Get("code_challenge")
+	f.sso.claims = map[string]any{"iss": f.sso.URL, "aud": "client", "sub": "1", "exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(), "nonce": q.Get("nonce"), "preferred_username": "alice", "groups": []string{"other", "printqueue"}}
+	return q, cookie(res, loginCookie)
+}
+
+func (f *fixture) finish(state, code string, c *http.Cookie) *http.Response {
+	path := callbackPath + "?" + url.Values{"state": {state}, "code": {code}}.Encode()
+	if c == nil {
+		return f.do("GET", path, nil, "")
+	}
+	return f.do("GET", path, nil, "", c)
+}
+
+func (f *fixture) session() *http.Cookie {
+	q, c := f.begin()
+	res := f.finish(q.Get("state"), "good", c)
+	s := cookie(res, sessionCookie)
+	if res.StatusCode != http.StatusSeeOther || s == nil {
+		f.t.Fatalf("sign-in failed: %d %s", res.StatusCode, body(res))
+	}
+	return s
+}
+
+func TestSignInAsksForPKCEANonceAndTheGroups(t *testing.T) {
+	f := setup(t)
+	q, _ := f.begin()
+	if q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" || q.Get("state") == "" ||
+		q.Get("scope") != "openid profile groups" || q.Get("redirect_uri") != origin+"/auth/callback" {
+		t.Fatalf("authorization request: %v", q)
+	}
+	c := f.session()
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
+		t.Fatalf("session cookie: %+v", c)
+	}
+}
+
+func TestSignInRefusals(t *testing.T) {
+	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	for name, tc := range map[string]struct {
+		change func(*fixture, url.Values)
+		state  string
+		code   string
+		drop   bool
+		status int
+	}{
+		"outside the group":   {change: func(f *fixture, _ url.Values) { f.sso.claims["groups"] = []string{"printqueue-x"} }, status: 403},
+		"no groups claim":     {change: func(f *fixture, _ url.Values) { delete(f.sso.claims, "groups") }, status: 403},
+		"no name":             {change: func(f *fixture, _ url.Values) { delete(f.sso.claims, "preferred_username") }, status: 502},
+		"another nonce":       {change: func(f *fixture, _ url.Values) { f.sso.claims["nonce"] = "x" }, status: 502},
+		"another audience":    {change: func(f *fixture, _ url.Values) { f.sso.claims["aud"] = "x" }, status: 502},
+		"another issuer":      {change: func(f *fixture, _ url.Values) { f.sso.claims["iss"] = "https://x" }, status: 502},
+		"an expired token":    {change: func(f *fixture, _ url.Values) { f.sso.claims["exp"] = 1 }, status: 502},
+		"another signing key": {change: func(f *fixture, _ url.Values) { f.sso.signer = other }, status: 502},
+		"another state":       {state: "x", status: 400},
+		"a bad code":          {code: "bad", status: 502},
+		"no login cookie":     {drop: true, status: 400},
+		"a stale login": {change: func(f *fixture, _ url.Values) {
+			f.app.now = func() time.Time { return time.Now().Add(loginLength + time.Second) }
+		}, status: 400},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			q, c := f.begin()
+			if tc.change != nil {
+				tc.change(f, q)
+			}
+			state, code := q.Get("state"), "good"
+			if tc.state != "" {
+				state = tc.state
+			}
+			if tc.code != "" {
+				code = tc.code
+			}
+			if tc.drop {
+				c = nil
+			}
+			res := f.finish(state, code, c)
+			if res.StatusCode != tc.status || cookie(res, sessionCookie) != nil {
+				t.Fatalf("status %d, session %v", res.StatusCode, cookie(res, sessionCookie))
+			}
+		})
+	}
+}
+
+func TestNothingWithoutASession(t *testing.T) {
+	f := setup(t)
+	good := f.session()
+	q, loginC := f.begin()
+	_ = q
+	forged := *good
+	forged.Value = good.Value[:len(good.Value)-2] + "AA"
+	swapped := &http.Cookie{Name: sessionCookie, Value: loginC.Value}
+	for name, c := range map[string]*http.Cookie{"none": nil, "forged": &forged, "a login cookie": swapped, "text": {Name: sessionCookie, Value: "x"}} {
+		for _, path := range []string{"/", "/add", "/printers/office/remove"} {
+			var cookies []*http.Cookie
+			if c != nil {
+				cookies = append(cookies, c)
+			}
+			if res := f.do("GET", path, nil, "", cookies...); res.StatusCode != 302 || res.Header.Get("Location") != "/auth/sign-in" {
+				t.Errorf("%s: GET %s: %d", name, path, res.StatusCode)
+			}
+			if path == "/" {
+				continue
+			}
+			if res := f.do("POST", path, url.Values{"name": {"a"}, "address": {"192.0.2.1"}}, origin, cookies...); res.StatusCode != 401 {
+				t.Errorf("%s: POST %s: %d", name, path, res.StatusCode)
+			}
+		}
+	}
+	f.app.now = func() time.Time { return time.Now().Add(sessionLength + time.Second) }
+	if res := f.do("GET", "/", nil, "", good); res.StatusCode != 302 {
+		t.Errorf("an expired session: %d", res.StatusCode)
+	}
+	if len(f.agent.calls) != 0 {
+		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestAnotherSitesFormIsRefused(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for _, from := range []string{"", "null", "https://evil.example.com", "http://print.example.com", origin + ".evil.example"} {
+		for _, path := range []string{"/add", "/printers/office/remove", "/sign-out"} {
+			if res := f.do("POST", path, url.Values{"name": {"a"}}, from, c); res.StatusCode != 403 {
+				t.Errorf("Origin %q: POST %s: %d", from, path, res.StatusCode)
+			}
+		}
+	}
+	if len(f.agent.calls) != 0 {
+		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
+	f := setup(t)
+	res := f.do("GET", "/", nil, "", f.session())
+	page := body(res)
+	for _, want := range []string{"ipp://print.ts.example.com/printers/office", "out of paper", "&lt;script&gt;x&lt;/script&gt;", "1 job waiting",
+		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10"`, "/printers/office/remove"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "<script") {
+		t.Error("a title reached the page unescaped")
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "unsafe") {
+		t.Errorf("policy: %s", csp)
+	}
+	if res.Header.Get("Cache-Control") != "no-store" {
+		t.Error("the page may be cached")
+	}
+}
+
+func TestAddAndRemove(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 {
+		t.Fatalf("add: %d", res.StatusCode)
+	}
+	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 waiting job will be lost") {
+		t.Error("the confirmation does not say what is lost")
+	}
+	if res := f.do("GET", "/printers/nope/remove", nil, "", c); res.StatusCode != 404 {
+		t.Errorf("confirming an unknown printer: %d", res.StatusCode)
+	}
+	if res := f.do("POST", "/printers/office/remove", nil, origin, c); res.StatusCode != 303 {
+		t.Fatalf("remove: %d", res.StatusCode)
+	}
+	if res := f.do("POST", "/printers/..%2Fx/remove", nil, origin, c); res.StatusCode != 404 {
+		t.Errorf("a name that is no name: %d", res.StatusCode)
+	}
+	var changes []string
+	for _, call := range f.agent.calls {
+		if !strings.HasPrefix(call, "GET") {
+			changes = append(changes, call)
+		}
+	}
+	want := []string{`POST /v1/printers {"address":"192.0.2.9","name":"den"}`, "DELETE /v1/printers/office "}
+	if fmt.Sprint(changes) != fmt.Sprint(want) {
+		t.Errorf("changes %q", changes)
+	}
+	if !strings.Contains(f.log.String(), `"msg":"add","user":"alice","printer":"den"`) || !strings.Contains(f.log.String(), `"msg":"remove","user":"alice"`) {
+		t.Errorf("log: %s", f.log)
+	}
+}
+
+func TestARefusedAddKeepsTheFormAndSaysWhy(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for code, want := range map[string]string{"not_a_driverless_printer": "No driverless printer answered", "name_in_use": "exists", "bad_address": "IPv4", "surprise": "Can&#39;t reach"} {
+		f.agent.reply = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(422)
+			fmt.Fprintf(w, `{"error":%q}`, code)
+		}
+		res := f.do("POST", "/add", url.Values{"name": {"den"}, "address": {"192.0.2.9"}}, origin, c)
+		page := body(res)
+		if res.StatusCode != 422 || !strings.Contains(page, want) || !strings.Contains(page, `value="192.0.2.9"`) {
+			t.Errorf("%s: %d %s", code, res.StatusCode, page)
+		}
+	}
+}
+
+func TestAnUnreachableAgentIsSaid(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	f.agent.Close()
+	res := f.do("GET", "/", nil, "", c)
+	if page := body(res); res.StatusCode != 502 || !strings.Contains(page, "reach the print server") || !strings.Contains(page, `http-equiv="refresh"`) {
+		t.Errorf("%d %s", res.StatusCode, page)
+	}
+	if res := f.do("GET", "/healthz", nil, ""); res.StatusCode != 200 {
+		t.Errorf("healthz %d", res.StatusCode)
+	}
+}
+
+func TestSignInWorksOnceTheSignInServerIsBack(t *testing.T) {
+	f := setup(t)
+	issuer := f.app.provider.c.issuer
+	f.app.provider.c.issuer = "http://127.0.0.1:1"
+	if res := f.do("GET", "/auth/sign-in", nil, ""); res.StatusCode != 502 {
+		t.Errorf("down: %d", res.StatusCode)
+	}
+	f.app.provider.c.issuer = issuer
+	f.session()
+}
+
+func TestSecretsStayOutOfTheLog(t *testing.T) {
+	f := setup(t)
+	f.session()
+	q, c := f.begin()
+	f.finish(q.Get("state"), "bad", c)
+	for _, s := range []string{secret, "client-secret", c.Value} {
+		if strings.Contains(f.log.String(), s) {
+			t.Errorf("the log holds a secret")
+		}
+	}
+}
+
+func TestConfigurationIsChecked(t *testing.T) {
+	good := map[string]string{"ORIGIN": origin, "OIDC_ISSUER": "https://i", "OIDC_CLIENT_ID": "c", "OIDC_CLIENT_SECRET": "s", "SSO_GROUP": "g",
+		"SESSION_SEAL_KEY": secret, "AGENT_URL": "http://a", "AGENT_TOKEN": secret, "PRINT_SERVER": "p"}
+	if _, err := loadConfig(func(k string) string { return good[k] }); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]string{"ORIGIN": "http://x", "OIDC_ISSUER": "", "SESSION_SEAL_KEY": "short", "AGENT_TOKEN": "short", "SSO_GROUP": "", "PRINT_SERVER": ""} {
+		_, err := loadConfig(func(k string) string {
+			if k == name {
+				return bad
+			}
+			return good[k]
+		})
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%q: %v", name, bad, err)
+		}
+	}
+}

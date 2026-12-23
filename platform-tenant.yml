@@ -1,0 +1,38 @@
+# Manifest for the edge platform (homelab-platform, schemas/tenant-manifest.schema.json).
+schema: 1
+name: printqueue
+images:
+  web: {repository: ghcr.io/davcs86/printqueue}
+secrets:
+  # The print server's agent holds the same token.
+  agent_token: {source: generated, kind: token, length: 48, min_length: 32}
+  session_seal_key: {source: generated, kind: token, length: 48, min_length: 32}
+settings:
+  # http://<the print server's tailnet IPv4>:8631; an address, since the edge does not resolve *.ts names.
+  agent_url: {type: string}
+  # The name devices print to, shown on the page.
+  print_server: {type: string}
+routes:
+  web:
+    service: web
+    port: 8080
+    default_label: print
+oidc:
+  - {client: web, route: web, redirect_path: /auth/callback, groups: true}
+services:
+  web:
+    image: web
+    env:
+      ORIGIN: "${route.web.origin}"
+      OIDC_ISSUER: "${platform.sso_issuer}"
+      OIDC_CLIENT_ID: "${oidc.web.id}"
+      OIDC_CLIENT_SECRET: "${oidc.web.secret}"
+      SSO_GROUP: printqueue
+      SESSION_SEAL_KEY: "${secret.session_seal_key}"
+      AGENT_URL: "${setting.agent_url}"
+      AGENT_TOKEN: "${secret.agent_token}"
+      PRINT_SERVER: "${setting.print_server}"
+    needs_sso_issuer: true
+    mem_limit: 48m
+probes:
+  - {name: web, route: web, path: /healthz, status: 200}

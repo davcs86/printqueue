@@ -1,0 +1,5 @@
+{{define "content"}}
+<h1>{{.Title}}</h1>
+{{if .Text}}<p>{{.Text}}</p>{{end}}
+<p class="actions">{{if .SignIn}}<a class="button" href="/auth/sign-in">Sign in</a>{{else}}<a class="button" href="/">Printers</a>{{end}}</p>
+{{end}}
