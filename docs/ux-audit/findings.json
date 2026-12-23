@@ -21,6 +21,14 @@
    "verdict": "It closes again within ten seconds."
   },
   {
+   "kit": false,
+   "who": "member of the group",
+   "id": "printers-stopped-refresh",
+   "title": "Printers, the refresh stopped",
+   "route": "/?refresh=off",
+   "works": "The page stands still until the person presses Start, and says so. New with PQ-01."
+  },
+  {
    "id": "printers-empty",
    "title": "Printers, none yet",
    "route": "/",
@@ -129,6 +137,14 @@
    "verdict": "It sends the person to a log they may not have."
   },
   {
+   "kit": false,
+   "who": "member of the group",
+   "id": "add-unconfirmed",
+   "title": "Add a printer, no answer and not in the list",
+   "route": "POST /add",
+   "works": "The list has decided that nothing was added, the typed values are still there, and Add can be pressed again. New with PQ-08."
+  },
+  {
    "id": "add-unknown",
    "title": "Add a printer, the outcome is unknown",
    "route": "/add",
@@ -190,6 +206,14 @@
    "kit": false,
    "works": "It explains why there is nothing left to do.",
    "verdict": "The heading says the opposite of what happened."
+  },
+  {
+   "kit": false,
+   "who": "member of the group",
+   "id": "remove-err-unconfirmed",
+   "title": "Remove a printer, no answer and still in the list",
+   "route": "POST /printers/office/remove",
+   "works": "The question stands with its two buttons, and the reason is above it. New with PQ-08."
   },
   {
    "id": "remove-err-unknown",
@@ -321,7 +345,8 @@
     "printers-down": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built as in the table. axe still reports meta-refresh as critical: the refresh stays, by decision, with a link that stops it."
   },
   {
    "id": "PQ-02",
@@ -341,7 +366,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. Printers that need a hand come first."
   },
   {
    "id": "PQ-03",
@@ -358,7 +384,8 @@
     "printers-after-remove": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-04",
@@ -375,7 +402,8 @@
     "sign-in-refused": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built with prompt=login. Whether the real sign-in server then accepts another person has not been tried; if it does not, the button must open that server's own page instead."
   },
   {
    "id": "PQ-05",
@@ -394,7 +422,8 @@
     "add-not-driverless": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-06",
@@ -410,7 +439,8 @@
     "add-err-blank": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. `required` stays, so that a screen reader still says it; `pattern` went, because novalidate switches it off."
   },
   {
    "id": "PQ-07",
@@ -427,7 +457,8 @@
     "remove-err-session-over": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built, with \"Your session ended, sign in again.\" as the heading and \"Nothing was changed.\" under it. The other sign-in failures carry the way back too. A typed printer name and address can now stand in an address, and so in a proxy's access log."
   },
   {
    "id": "PQ-08",
@@ -445,7 +476,8 @@
     "add-unknown": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. The unknown outcome says \"Can't reach the print server. It may or may not have made the change.\", then the link."
   },
   {
    "id": "PQ-09",
@@ -462,7 +494,8 @@
     "remove-err-failed": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. The alert stands above the question's heading."
   },
   {
    "id": "PQ-10",
@@ -485,7 +518,8 @@
     "not-found": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-11",
@@ -676,7 +710,8 @@
     ]
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-12",
@@ -696,7 +731,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. The printer's own message has the bar of its card: red when the printer needs a hand, otherwise grey."
   },
   {
    "id": "PQ-13",
@@ -733,7 +769,8 @@
     ]
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-14",
@@ -781,7 +818,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-15",
@@ -805,7 +843,8 @@
     "add-unknown": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-16",
@@ -829,7 +868,8 @@
     "add-unknown": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-17",
@@ -851,7 +891,8 @@
     "add-unknown": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-18",
@@ -871,7 +912,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-19",
@@ -892,7 +934,8 @@
     "remove-waiting": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-20",
@@ -908,7 +951,8 @@
     "printers-down": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-21",
@@ -956,7 +1000,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-22",
@@ -972,7 +1017,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-23",
@@ -988,7 +1034,8 @@
     "signed-out": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built. The marker cookie is `__Host-signed-out`; it holds only \"1\"."
   },
   {
    "id": "PQ-24",
@@ -1008,7 +1055,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-25",
@@ -1028,7 +1076,8 @@
     "printers-long-name": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-26",
@@ -1087,7 +1136,8 @@
     ]
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   },
   {
    "id": "PQ-27",
@@ -1104,7 +1154,8 @@
     "remove-err-failed": "all"
    },
    "same_as": [],
-   "status": "open"
+   "status": "fixed",
+   "resolution": "Built."
   }
  ]
 }

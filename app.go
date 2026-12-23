@@ -2,13 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +36,7 @@ func newApp(c config, log *slog.Logger) *app {
 	a := &app{c: c, log: log, agent: newAgent(c.agentURL, c.agentToken), sealer: newSealer(c.sealKey), now: time.Now,
 		provider: &provider{c: c, client: &http.Client{Timeout: 15 * time.Second}}, pages: map[string]*template.Template{}}
 	for _, page := range []string{"printers", "add", "remove", "message"} {
-		a.pages[page] = template.Must(template.New("layout.html").Funcs(template.FuncMap{"ago": ago, "words": words, "plural": plural}).
+		a.pages[page] = template.Must(template.New("layout.html").Funcs(template.FuncMap{"ago": ago, "capital": capital, "needsHand": needsHand, "plural": plural, "queue": queue, "reasons": reasons}).
 			ParseFS(files, "web/layout.html", "web/"+page+".html"))
 	}
 	return a
@@ -47,22 +51,29 @@ func (a *app) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /auth/sign-in", a.signIn)
 	mux.HandleFunc("GET "+callbackPath, a.callback)
-	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, _ *http.Request) {
-		a.message(w, http.StatusOK, "Signed out", "", true)
+	mux.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) {
+		if a.user(r) != "" {
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		a.message(w, r, http.StatusOK, view{Title: "Signed out", SignIn: withReturn("/auth/sign-in", askedReturn(r)), Other: true,
+			Text: "You are signed out of Print queue. The sign-in server may still know you on this device."})
 	})
 	mux.HandleFunc("POST /sign-out", a.sameOrigin(func(w http.ResponseWriter, r *http.Request) {
 		clearCookie(w, sessionCookie)
+		setCookie(w, signedOutCookie, "1", int(signedOutLength.Seconds()))
 		http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
 	}))
 	mux.HandleFunc("GET /{$}", a.signedIn(a.printers))
-	mux.HandleFunc("GET /add", a.signedIn(func(w http.ResponseWriter, _ *http.Request, user string) {
-		a.render(w, http.StatusOK, "add", view{Title: "Add a printer", User: user})
+	mux.HandleFunc("GET /add", a.signedIn(func(w http.ResponseWriter, r *http.Request, user string) {
+		q := r.URL.Query()
+		a.render(w, http.StatusOK, "add", view{Title: "Add a printer", User: user, Name: q.Get("name"), Address: q.Get("address")})
 	}))
 	mux.HandleFunc("POST /add", a.sameOrigin(a.signedIn(a.add)))
 	mux.HandleFunc("GET /printers/{name}/remove", a.signedIn(a.confirmRemove))
 	mux.HandleFunc("POST /printers/{name}/remove", a.sameOrigin(a.signedIn(a.remove)))
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		a.message(w, http.StatusNotFound, "No such page", "", false)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		a.message(w, r, http.StatusNotFound, view{Title: "No such page"})
 	})
 	return headers(mux)
 }
@@ -84,99 +95,238 @@ func headers(next http.Handler) http.Handler {
 func (a *app) sameOrigin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Origin") != a.c.origin {
-			a.message(w, http.StatusForbidden, "Refused", "The form did not come from this page.", false)
+			a.message(w, r, http.StatusForbidden, view{Title: "Refused", Text: "The form did not come from this page."})
 			return
 		}
 		next(w, r)
 	}
 }
 
+// user is the person of a valid session, or "".
+func (a *app) user(r *http.Request) string {
+	var s session
+	if err := a.sealer.get(r, sessionCookie, &s); err != nil || s.Expires <= a.now().Unix() {
+		return ""
+	}
+	return s.User
+}
+
 func (a *app) signedIn(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var s session
-		if err := a.sealer.get(r, sessionCookie, &s); err != nil || s.User == "" || s.Expires <= a.now().Unix() {
-			if r.Method != http.MethodGet {
-				a.message(w, http.StatusUnauthorized, "Signed out", "Nothing was changed.", true)
-				return
-			}
-			http.Redirect(w, r, "/auth/sign-in", http.StatusFound)
+		if user := a.user(r); user != "" {
+			next(w, r, user)
 			return
 		}
-		next(w, r, s.User)
+		_ = r.ParseForm()
+		to := returnTo(r.URL.Path, r.Form)
+		if r.Method != http.MethodGet {
+			a.message(w, r, http.StatusUnauthorized, view{Title: "Your session ended, sign in again.", Text: "Nothing was changed.", SignIn: withReturn("/auth/sign-in", to)})
+			return
+		}
+		// Not straight to the sign-in server after a sign-out: it still knows the person and would undo it.
+		if _, err := r.Cookie(signedOutCookie); err == nil {
+			http.Redirect(w, r, withReturn("/signed-out", to), http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, withReturn("/auth/sign-in", to), http.StatusFound)
 	}
+}
+
+// place is what the list's address says; the refresh and every link that stays on the list are built from it.
+type place struct {
+	Jobs, Added, Removed string
+	Stopped              bool
+}
+
+func placeOf(r *http.Request) place {
+	q := r.URL.Query()
+	name := func(key string) string {
+		if value := q.Get(key); validName.MatchString(value) {
+			return value
+		}
+		return ""
+	}
+	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Stopped: q.Get("refresh") == "off"}
+}
+
+func (p place) String() string {
+	q := url.Values{}
+	for key, name := range map[string]string{"jobs": p.Jobs, "added": p.Added, "removed": p.Removed} {
+		if name != "" {
+			q.Set(key, name)
+		}
+	}
+	if p.Stopped {
+		q.Set("refresh", "off")
+	}
+	if len(q) == 0 {
+		return "/"
+	}
+	return "/?" + q.Encode()
+}
+
+// WithJobs is the same place with the last jobs of one printer open, or with "" of none.
+func (p place) WithJobs(name string) place {
+	p.Jobs = name
+	return p
 }
 
 type view struct {
 	Title, User, Error string
-	Refresh            int
+	// Refresh is the address the page opens again by itself; empty when it does not.
+	Refresh            string
+	StopOrStart, Place place
+	Done               string
 	Listing            listing
 	Server             string
 	Printer            printer
-	Name, Address      string
-	Text               string
-	SignIn             bool
+	// Unread: the list could not be read, so the printer's jobs are not known. Look: link to the list.
+	Unread, Look            bool
+	Name, Address           string
+	NameError, AddressError string
+	Text                    string
+	// SignIn is the address of the button "Sign in"; Other adds "Sign in as someone else".
+	SignIn string
+	Other  bool
 }
 
 func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
-	v := view{Title: "Printers", User: user, Refresh: 10, Server: a.c.printServer}
-	status := http.StatusOK
+	here := placeOf(r)
+	v := view{Title: "Printers", User: user, Place: here, Server: a.c.printServer}
+	status, next := http.StatusOK, here
+	next.Stopped = false
 	var err error
-	if v.Listing, err = a.agent.list(r.Context()); err != nil {
-		a.log.Error("list", "error", err.Error())
-		status, v.Error = http.StatusBadGateway, "Can't reach the print server. This page tries again every 10 seconds."
+	if v.Listing, err = a.list(r); err != nil {
+		status, v.Error = http.StatusBadGateway, "Can't reach the print server."
+	} else {
+		next.Added, next.Removed = "", ""
+		if _, listed := v.Listing.find(here.Added); listed {
+			v.Done = here.Added + " is added."
+		} else if _, listed := v.Listing.find(here.Removed); here.Removed != "" && !listed {
+			v.Done = here.Removed + " is removed."
+		}
 	}
+	if here.Stopped {
+		v.StopOrStart = next
+	} else {
+		v.Refresh, v.StopOrStart = next.String(), here
+		v.StopOrStart.Stopped = true
+	}
+	slices.SortStableFunc(v.Listing.Printers, func(x, y printer) int {
+		if needsHand(x) != needsHand(y) {
+			if needsHand(x) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.Name, y.Name)
+	})
 	a.render(w, status, "printers", v)
+}
+
+func (a *app) list(r *http.Request) (listing, error) {
+	l, err := a.agent.list(r.Context())
+	if err != nil {
+		a.log.Error("list", "error", err.Error())
+	}
+	return l, err
 }
 
 func (a *app) add(w http.ResponseWriter, r *http.Request, user string) {
 	name, address := strings.TrimSpace(r.PostFormValue("name")), strings.TrimSpace(r.PostFormValue("address"))
-	if err := a.agent.add(r.Context(), name, address); err != nil {
+	v := view{Title: "Add a printer", User: user, Name: name, Address: address}
+	if !validName.MatchString(name) {
+		_, v.NameError = explain(agentError{"bad_name"})
+	}
+	if ip, err := netip.ParseAddr(address); err != nil || !ip.Is4() {
+		_, v.AddressError = explain(agentError{"bad_address"})
+	}
+	if v.NameError != "" || v.AddressError != "" {
+		a.render(w, http.StatusUnprocessableEntity, "add", v)
+		return
+	}
+	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
+	if err := a.agent.add(context.WithoutCancel(r.Context()), name, address); err != nil {
 		a.log.Warn("add", "user", user, "printer", clip(name), "address", clip(address), "error", err.Error())
-		a.render(w, http.StatusUnprocessableEntity, "add", view{Title: "Add a printer", User: user, Name: name, Address: address, Error: explain(err)})
+		field, text := explain(err)
+		if text == "" || errors.Is(err, agentError{"name_in_use"}) {
+			l, unread := a.list(r)
+			if p, listed := l.find(name); listed && p.Address == address {
+				http.Redirect(w, r, place{Added: name}.String(), http.StatusSeeOther)
+				return
+			}
+			if text == "" {
+				text, v.Look = unconfirmed(unread)
+			}
+		}
+		switch field {
+		case "name":
+			v.NameError = text
+		case "address":
+			v.AddressError = text
+		default:
+			v.Error = text
+		}
+		a.render(w, http.StatusUnprocessableEntity, "add", v)
 		return
 	}
 	a.log.Info("add", "user", user, "printer", name, "address", address)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, place{Added: name}.String(), http.StatusSeeOther)
 }
 
 func (a *app) confirmRemove(w http.ResponseWriter, r *http.Request, user string) {
-	l, err := a.agent.list(r.Context())
+	l, err := a.list(r)
 	if err != nil {
-		a.log.Error("list", "error", err.Error())
-		a.message(w, http.StatusBadGateway, "Can't reach the print server", "Nothing was changed.", false)
+		a.message(w, r, http.StatusBadGateway, view{Title: "Can't reach the print server", Text: "Nothing was changed."})
 		return
 	}
-	for _, p := range l.Printers {
-		if p.Name == r.PathValue("name") {
-			a.render(w, http.StatusOK, "remove", view{Title: "Remove " + p.Name + "?", User: user, Printer: p})
-			return
-		}
+	if p, listed := l.find(r.PathValue("name")); listed {
+		a.render(w, http.StatusOK, "remove", view{Title: "Remove " + p.Name + "?", User: user, Printer: p})
+		return
 	}
-	a.message(w, http.StatusNotFound, "No such printer", "", false)
+	a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
 }
 
 func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 	name := r.PathValue("name")
 	if !validName.MatchString(name) {
-		a.message(w, http.StatusNotFound, "No such printer", "", false)
+		a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
 		return
 	}
-	if err := a.agent.remove(r.Context(), name); err != nil {
-		a.log.Warn("remove", "user", user, "printer", name, "error", err.Error())
-		a.message(w, http.StatusBadGateway, "Not removed", explain(err), false)
+	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
+	err := a.agent.remove(context.WithoutCancel(r.Context()), name)
+	if err == nil {
+		a.log.Info("remove", "user", user, "printer", name)
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
 		return
 	}
-	a.log.Info("remove", "user", user, "printer", name)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	a.log.Warn("remove", "user", user, "printer", name, "error", err.Error())
+	if errors.Is(err, agentError{"no_such_printer"}) {
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
+		return
+	}
+	l, unread := a.list(r)
+	p, listed := l.find(name)
+	if unread == nil && !listed {
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
+		return
+	}
+	p.Name = name
+	v := view{Title: "Remove " + name + "?", User: user, Printer: p, Unread: unread != nil}
+	if _, v.Error = explain(err); v.Error == "" {
+		v.Error, v.Look = unconfirmed(unread)
+	}
+	a.render(w, http.StatusBadGateway, "remove", v)
 }
 
-func (a *app) message(w http.ResponseWriter, status int, title, text string, signIn bool) {
-	a.render(w, status, "message", view{Title: title, Text: text, SignIn: signIn})
+func (a *app) message(w http.ResponseWriter, r *http.Request, status int, v view) {
+	v.User = a.user(r)
+	a.render(w, status, "message", v)
 }
 
-func (a *app) fail(w http.ResponseWriter, err error) {
+func (a *app) fail(w http.ResponseWriter, r *http.Request, err error) {
 	a.log.Error("internal", "error", err.Error())
-	a.message(w, http.StatusInternalServerError, "Something went wrong", "", false)
+	a.message(w, r, http.StatusInternalServerError, view{Title: "Something went wrong"})
 }
 
 func (a *app) render(w http.ResponseWriter, status int, page string, v view) {
@@ -191,27 +341,34 @@ func (a *app) render(w http.ResponseWriter, status int, page string, v view) {
 	_, _ = out.WriteTo(w)
 }
 
-func explain(err error) string {
+// explain gives a refusal's sentence and the field of the add form it is about, if any; no text when nobody answered.
+func explain(err error) (field, text string) {
 	var refused agentError
 	if errors.As(err, &refused) {
 		switch refused.code {
 		case "bad_name":
-			return "A name is 1 to 32 lowercase letters, digits and dashes, and starts and ends with a letter or digit."
+			return "name", "A name is 1 to 32 lowercase letters, digits and dashes, and starts and ends with a letter or digit."
 		case "bad_address":
-			return "The address must be an IPv4 address on the printers' network, such as 192.168.1.20."
+			return "address", "The address must be an IPv4 address on the printers' network, such as 192.168.1.20."
 		case "name_in_use":
-			return "A printer with that name exists. Remove it first, or choose another name."
+			return "name", "A printer with that name exists. Remove it first, or choose another name."
 		case "not_a_driverless_printer":
-			return "No driverless printer answered there. Check the address, that the printer is on, and that it supports AirPrint, Mopria or IPP Everywhere."
+			return "address", "No driverless printer answered there. Check the address, that the printer is on, and that it supports AirPrint, Mopria or IPP Everywhere."
 		case "busy":
-			return "Another change is running. Try again in a minute."
-		case "no_such_printer":
-			return "That printer is already gone."
+			return "", "Another change is running. Try again in a minute."
 		case "cups_failed", "cups_unreachable":
-			return "The print server could not do it. Try again; its log says why."
+			return "", "The print server could not do it. Try again in a minute."
 		}
 	}
-	return "Can't reach the print server. It may or may not have made the change: look at the list before trying again."
+	return "", ""
+}
+
+// unconfirmed is for a change that got no answer and does not show in the list, or whose list is unread too.
+func unconfirmed(unread error) (text string, look bool) {
+	if unread != nil {
+		return "Can't reach the print server. It may or may not have made the change.", true
+	}
+	return "The print server did not confirm it. Try again.", false
 }
 
 func ago(now, then int64) string {
@@ -230,28 +387,86 @@ func ago(now, then int64) string {
 	}
 }
 
+type reason struct {
+	Text  string
+	Error bool
+}
+
+// reasons turns a printer's keywords into text, errors first.
+func reasons(p printer) []reason {
+	var all []reason
+	for _, first := range []bool{true, false} {
+		for _, keyword := range p.Warnings {
+			if isError(keyword) == first {
+				all = append(all, reason{capital(words(keyword)), first})
+			}
+		}
+	}
+	return all
+}
+
+// isError also counts a keyword with no weight, but not the one a printer may report for a moment as a job starts.
+func isError(keyword string) bool {
+	return keyword != "connecting-to-device" && !strings.HasSuffix(keyword, "-warning") && !strings.HasSuffix(keyword, "-report")
+}
+
+func needsHand(p printer) bool {
+	return p.State == "stopped" || slices.ContainsFunc(p.Warnings, isError)
+}
+
+// queue counts the jobs of a queue, the one that prints apart.
+func queue(jobs []job) string {
+	printing := 0
+	for _, j := range jobs {
+		if j.State == "printing" {
+			printing++
+		}
+	}
+	switch waiting := len(jobs) - printing; {
+	case printing == 0:
+		return fmt.Sprintf("%d waiting", waiting)
+	case waiting == 0:
+		return fmt.Sprintf("%d printing", printing)
+	default:
+		return fmt.Sprintf("%d printing, %d waiting", printing, waiting)
+	}
+}
+
 // words turns a printer's keyword, such as media-empty-error, into text.
 func words(reason string) string {
 	for _, suffix := range []string{"-error", "-warning", "-report"} {
 		reason = strings.TrimSuffix(reason, suffix)
 	}
 	switch reason {
-	case "offline", "connecting-to-device", "timed-out":
+	case "offline", "timed-out":
 		return "not answering"
+	case "connecting-to-device":
+		return "connecting"
 	case "media-empty", "media-needed":
 		return "out of paper"
 	case "media-low":
 		return "paper low"
 	case "media-jam":
 		return "paper jam"
-	case "toner-low", "marker-supply-low":
+	case "toner-low":
 		return "toner low"
-	case "toner-empty", "marker-supply-empty":
+	case "toner-empty":
 		return "out of toner"
+	case "marker-supply-low":
+		return "ink or toner low"
+	case "marker-supply-empty":
+		return "out of ink or toner"
 	case "door-open", "cover-open", "interlock-open":
 		return "cover open"
 	}
 	return strings.ReplaceAll(reason, "-", " ")
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func plural(n int, one, many string) string {

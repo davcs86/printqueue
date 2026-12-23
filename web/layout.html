@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+{{if .Refresh}}<meta http-equiv="refresh" content="10;url={{.Refresh}}">{{end}}
 <title>{{.Title}} · Print queue</title>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -17,3 +17,4 @@
 </main>
 </body>
 </html>
+{{define "alert"}}{{if .Error}}<p class="error" role="alert">{{.Error}}{{if .Look}} <a class="link" href="/">Look at the list</a>{{end}}</p>{{end}}{{end}}

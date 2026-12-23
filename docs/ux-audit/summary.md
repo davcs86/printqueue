@@ -1,6 +1,8 @@
 printqueue is one list, two forms and a set of short message pages. It is small, says plainly what went wrong, and uses the platform's colours, corners and type sizes. The weak part is what happens around an action.
 
-What matters most:
+All 27 findings are fixed. The text below, like each finding's "Seen", describes the page before that; the screenshots show both. One thing is still to try: whether the real sign-in server lets another person in after "Sign in as someone else" (PQ-04).
+
+What mattered most:
 
 - The list reloads every ten seconds. It closes the finished jobs, clears a selected address and takes focus away. PQ-01 has one table for every state of the list; PQ-03 and PQ-20 follow it.
 - The queue and the printer that needs a hand sit below addresses and ink levels (PQ-02).

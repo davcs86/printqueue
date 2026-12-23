@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -13,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,8 +151,10 @@ func cookie(r *http.Response, name string) *http.Cookie {
 }
 
 // begin starts a sign-in and sets the claims a member of the group gets.
-func (f *fixture) begin() (url.Values, *http.Cookie) {
-	res := f.do("GET", "/auth/sign-in", nil, "")
+func (f *fixture) begin() (url.Values, *http.Cookie) { return f.beginAt("/auth/sign-in") }
+
+func (f *fixture) beginAt(path string) (url.Values, *http.Cookie) {
+	res := f.do("GET", path, nil, "")
 	to, err := url.Parse(res.Header.Get("Location"))
 	if err != nil || res.StatusCode != http.StatusFound {
 		f.t.Fatalf("sign-in: %d %v", res.StatusCode, err)
@@ -249,15 +254,16 @@ func TestNothingWithoutASession(t *testing.T) {
 	forged.Value = good.Value[:len(good.Value)-2] + "AA"
 	swapped := &http.Cookie{Name: sessionCookie, Value: loginC.Value}
 	for name, c := range map[string]*http.Cookie{"none": nil, "forged": &forged, "a login cookie": swapped, "text": {Name: sessionCookie, Value: "x"}} {
-		for _, path := range []string{"/", "/add", "/printers/office/remove"} {
+		for path, signIn := range map[string]string{"/": "/auth/sign-in", "/?jobs=office": "/auth/sign-in", "/add": "/auth/sign-in?to=%2Fadd",
+			"/printers/office/remove": "/auth/sign-in?to=%2Fprinters%2Foffice%2Fremove"} {
 			var cookies []*http.Cookie
 			if c != nil {
 				cookies = append(cookies, c)
 			}
-			if res := f.do("GET", path, nil, "", cookies...); res.StatusCode != 302 || res.Header.Get("Location") != "/auth/sign-in" {
-				t.Errorf("%s: GET %s: %d", name, path, res.StatusCode)
+			if res := f.do("GET", path, nil, "", cookies...); res.StatusCode != 302 || res.Header.Get("Location") != signIn {
+				t.Errorf("%s: GET %s: %d %s", name, path, res.StatusCode, res.Header.Get("Location"))
 			}
-			if path == "/" {
+			if strings.HasPrefix(path, "/?") || path == "/" {
 				continue
 			}
 			if res := f.do("POST", path, url.Values{"name": {"a"}, "address": {"192.0.2.1"}}, origin, cookies...); res.StatusCode != 401 {
@@ -271,6 +277,144 @@ func TestNothingWithoutASession(t *testing.T) {
 	}
 	if len(f.agent.calls) != 0 {
 		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestSignInLeadsBackToThreePagesOnly(t *testing.T) {
+	f := setup(t)
+	for to, want := range map[string]string{
+		"/":    "/",
+		"/add": "/add",
+		"/add?name=office-2&address=192.168.1.30&x=1": "/add?address=192.168.1.30&name=office-2",
+		"/add?name=" + strings.Repeat("a", 33):        "/add",
+		"/printers/office/remove":                     "/printers/office/remove",
+		"/printers/office/remove?x=1":                 "/printers/office/remove",
+		"/printers/Office/remove":                     "/",
+		"/printers/a%2F..%2Fb/remove":                 "/",
+		"/printers//remove":                           "/",
+		"/?jobs=office":                               "/",
+		"office/remove":                               "/",
+		"/signed-out":                                 "/",
+		"add":                                         "/",
+		"https://evil.example.com/add":                "/",
+		"//evil.example.com/add":                      "/",
+		"//evil.example.com/printers/office/remove":   "/",
+		`/\evil.example.com/add`:                      "/",
+		"https:/add":                                  "/",
+		"javascript:alert(1)":                         "/",
+		"/add\r\nSet-Cookie: x=y":                     "/",
+	} {
+		q, c := f.beginAt("/auth/sign-in?" + url.Values{"to": {to}}.Encode())
+		if res := f.finish(q.Get("state"), "good", c); res.StatusCode != 303 || res.Header.Get("Location") != want {
+			t.Errorf("%q leads to %d %q", to, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+}
+
+func TestAnEndedSessionKeepsWhatWasTyped(t *testing.T) {
+	f := setup(t)
+	for path, signIn := range map[string]string{"/add": "/auth/sign-in?to=%2Fadd%3Faddress%3D192.0.2.9%26name%3DDen%2B1",
+		"/printers/office/remove": "/auth/sign-in?to=%2Fprinters%2Foffice%2Fremove"} {
+		res := f.do("POST", path, url.Values{"name": {"Den 1"}, "address": {"192.0.2.9"}}, origin)
+		if err := inOrder(body(res), "<h1>Your session ended, sign in again.</h1>", "<p>Nothing was changed.</p>", `<a class="button" href="`+signIn+`">Sign in</a>`); err != nil || res.StatusCode != 401 {
+			t.Errorf("%s: %d %v", path, res.StatusCode, err)
+		}
+	}
+	page := body(f.do("GET", "/add?address=192.0.2.9&name=Den+1", nil, "", f.session()))
+	if !strings.Contains(field(t, page, "name"), `value="Den 1"`) || !strings.Contains(field(t, page, "address"), `value="192.0.2.9"`) || marked(t, page, "name") != "" {
+		t.Errorf("the form is not filled in: %s", page)
+	}
+}
+
+const someoneElse = `href="/auth/sign-in?other=1">Sign in as someone else</a>`
+
+func TestAPersonWhoIsRefusedCanSignInAsSomeoneElse(t *testing.T) {
+	f := setup(t)
+	q, c := f.begin()
+	f.sso.claims["groups"], f.sso.claims["preferred_username"] = []string{"other"}, "morgan"
+	page := body(f.finish(q.Get("state"), "good", c))
+	if err := inOrder(page, "<h1>Not allowed</h1>", "<p>You are signed in as morgan. Only members of the group printqueue can use this page. Ask the person who runs it to add you.</p>", someoneElse); err != nil ||
+		strings.Contains(page, ">Printers</a>") {
+		t.Errorf("not allowed: %s", page)
+	}
+	q, c = f.begin()
+	page = body(f.do("GET", callbackPath+"?"+url.Values{"state": {q.Get("state")}, "error": {"access_denied"}}.Encode(), nil, "", c))
+	if err := inOrder(page, "<h1>Not signed in</h1>", "<p>The sign-in server did not let this account in. Only members of the group printqueue can use this page. Ask the person who runs it to add you.</p>", someoneElse); err != nil ||
+		strings.Contains(page, ">Sign in</a>") {
+		t.Errorf("refused: %s", page)
+	}
+	if q.Has("prompt") {
+		t.Error("an ordinary sign-in asks for the password again")
+	}
+	if q, _ := f.beginAt("/auth/sign-in?other=1"); q.Get("prompt") != "login" {
+		t.Errorf("another person: %v", q)
+	}
+}
+
+func TestSigningOutHoldsInEveryTab(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	res := f.do("POST", "/sign-out", nil, origin, c)
+	marker := cookie(res, signedOutCookie)
+	if res.StatusCode != 303 || res.Header.Get("Location") != "/signed-out" || cookie(res, sessionCookie) != nil || marker == nil {
+		t.Fatalf("sign out: %d %v", res.StatusCode, res.Cookies())
+	}
+	if marker.MaxAge != 365*24*60*60 || !marker.Secure || !marker.HttpOnly || marker.SameSite != http.SameSiteLaxMode || marker.Path != "/" || marker.Domain != "" {
+		t.Errorf("marker: %+v", marker)
+	}
+	for path, want := range map[string]string{"/": "/signed-out", "/?jobs=office": "/signed-out", "/add": "/signed-out?to=%2Fadd"} {
+		if res := f.do("GET", path, nil, "", marker); res.StatusCode != 302 || res.Header.Get("Location") != want {
+			t.Errorf("GET %s: %d %s", path, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+	if res := f.do("POST", "/add", nil, origin, marker); res.StatusCode != 401 {
+		t.Errorf("POST /add: %d", res.StatusCode)
+	}
+	for path, signIn := range map[string]string{"/signed-out": "/auth/sign-in", "/signed-out?to=%2Fadd": "/auth/sign-in?to=%2Fadd", "/signed-out?to=https%3A%2F%2Fevil.example.com": "/auth/sign-in"} {
+		page := body(f.do("GET", path, nil, "", marker))
+		if err := inOrder(page, "<h1>Signed out</h1>", "<p>You are signed out of Print queue. The sign-in server may still know you on this device.</p>",
+			`<a class="button" href="`+signIn+`">Sign in</a>`, `<a class="button quiet" `+someoneElse); err != nil || strings.Contains(page, "http-equiv") {
+			t.Errorf("%s: %v in %s", path, err, page)
+		}
+	}
+	if res := f.do("GET", "/signed-out", nil, "", marker, c); res.StatusCode != 302 || res.Header.Get("Location") != "/" {
+		t.Errorf("signed out with a session: %d", res.StatusCode)
+	}
+	cleared := func(res *http.Response) bool {
+		return slices.ContainsFunc(res.Cookies(), func(c *http.Cookie) bool { return c.Name == signedOutCookie && c.MaxAge < 0 })
+	}
+	if res := f.do("GET", "/auth/sign-in", nil, "", marker); cleared(res) {
+		t.Error("starting to sign in undoes the sign-out")
+	}
+	q, login := f.begin()
+	if res := f.finish(q.Get("state"), "bad", login); cleared(res) {
+		t.Error("a sign-in that failed undoes the sign-out")
+	}
+	q, login = f.begin()
+	if res := f.finish(q.Get("state"), "good", login); !cleared(res) || cookie(res, sessionCookie) == nil {
+		t.Errorf("a sign-in leaves the marker: %v", res.Cookies())
+	}
+}
+
+func TestMessagePagesKeepThePerson(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const person = `<span class="meta">alice</span> <button class="quiet">Sign out</button>`
+	for _, tc := range []struct{ method, path, from string }{{"GET", "/nope", ""}, {"GET", "/printers/nope/remove", ""}, {"POST", "/printers/No/remove", origin}, {"POST", "/add", "https://evil.example.com"}} {
+		if page := body(f.do(tc.method, tc.path, nil, tc.from, c)); !strings.Contains(page, person) {
+			t.Errorf("%s %s: %s", tc.method, tc.path, page)
+		}
+	}
+	f.agent.reply = answer(500, "{}")
+	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, person) {
+		t.Errorf("the print server is down: %s", page)
+	}
+	if page := body(f.do("GET", "/nope", nil, "")); strings.Contains(page, "Sign out") {
+		t.Error("a page for nobody has a Sign out button")
+	}
+	f.app.now = func() time.Time { return time.Now().Add(sessionLength + time.Second) }
+	if page := body(f.do("GET", "/nope", nil, "", c)); strings.Contains(page, "alice") {
+		t.Error("a session that has ended still names the person")
 	}
 }
 
@@ -291,10 +435,10 @@ func TestAnotherSitesFormIsRefused(t *testing.T) {
 
 func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
 	f := setup(t)
-	res := f.do("GET", "/", nil, "", f.session())
+	res := f.do("GET", "/?jobs=office", nil, "", f.session())
 	page := body(res)
-	for _, want := range []string{"ipp://print.ts.example.com/printers/office", "out of paper", "&lt;script&gt;x&lt;/script&gt;", "1 job waiting",
-		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10"`, "/printers/office/remove"} {
+	for _, want := range []string{"ipp://print.ts.example.com<wbr>/printers/<wbr>office", "Out of paper", "&lt;script&gt;x&lt;/script&gt;", ">1 waiting<",
+		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10;url=/?jobs=office"`, "/printers/office/remove"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -310,20 +454,139 @@ func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
 	}
 }
 
+// inOrder says which of the texts is missing from page, or stands before the one named ahead of it.
+func inOrder(page string, texts ...string) error {
+	for _, text := range texts {
+		_, after, found := strings.Cut(page, text)
+		if !found {
+			return fmt.Errorf("%q is missing or too early", text)
+		}
+		page = after
+	}
+	return nil
+}
+
+func answer(status int, text string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		fmt.Fprint(w, text)
+	}
+}
+
+func TestACardSaysFirstWhatIsWrongAndWhatPrints(t *testing.T) {
+	f := setup(t)
+	f.agent.reply = answer(200, `{"time":1000,"printers":[{"name":"office","model":"HP 9010","address":"192.0.2.76","state":"printing",
+		"message":"Load A4","warnings":["marker-supply-low-warning","media-empty-error"],"supplies":[{"name":"Black ink","percent":40}],
+		"jobs":[{"id":2,"title":"One","user":"alice","state":"printing","created":990},{"id":3,"title":"Two","user":"bob","state":"waiting","created":990},
+			{"id":4,"title":"Three","user":"bob","state":"waiting","created":990}],
+		"finished":[{"id":1,"title":"Old","user":"bob","state":"done","finished":990}]}]}`)
+	page := body(f.do("GET", "/", nil, "", f.session()))
+	if err := inOrder(page, `<h2 id="p-office">office</h2>`, `<span class="state printing">Printing</span>`,
+		`<p class="error"><strong>Out of paper</strong></p>`, `<p class="warning">Ink or toner low</p>`, "Load A4", "1 printing, 2 waiting",
+		"One", "Printing · alice", "Two", "Waiting · bob", "Last 1 job", "Black ink", "40%", "Address to add on a device", "/printers/<wbr>office",
+		"Address on the home network", "HP 9010 · 192.0.2.76", `href="/printers/office/remove" aria-label="Remove office"`); err != nil {
+		t.Errorf("%v in %s", err, page)
+	}
+}
+
+func TestAReasonIsSaidWithItsWeight(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for name, tc := range map[string]struct{ state, message, warnings, want, not string }{
+		"a warning":            {state: "idle", warnings: `"toner-low-warning"`, want: `<p class="warning">Toner low</p>`},
+		"a report":             {state: "idle", warnings: `"marker-supply-empty-report"`, want: `<p class="warning">Out of ink or toner</p>`},
+		"an error":             {state: "idle", warnings: `"toner-empty-error"`, want: `<p class="error"><strong>Out of toner</strong></p>`},
+		"no ending":            {state: "idle", warnings: `"offline"`, want: `<p class="error"><strong>Not answering</strong></p>`},
+		"a job that starts":    {state: "printing", warnings: `"connecting-to-device"`, want: `<p class="warning">Connecting</p>`},
+		"stopped, no reason":   {state: "stopped", message: "Paused by hand", want: `<p class="error">Paused by hand</p>`},
+		"idle, only a message": {state: "idle", message: "Sleeping", not: "Sleeping"},
+	} {
+		f.agent.reply = answer(200, fmt.Sprintf(`{"time":1000,"printers":[{"name":"office","state":%q,"message":%q,"warnings":[%s]}]}`, tc.state, tc.message, tc.warnings))
+		page := body(f.do("GET", "/", nil, "", c))
+		if !strings.Contains(page, tc.want) || tc.not != "" && strings.Contains(page, tc.not) {
+			t.Errorf("%s: %s", name, page)
+		}
+	}
+}
+
+func TestPrintersThatNeedAHandComeFirst(t *testing.T) {
+	f := setup(t)
+	f.agent.reply = answer(200, `{"time":1000,"printers":[{"name":"d","state":"idle","warnings":["toner-low-warning"]},{"name":"c","state":"stopped"},
+		{"name":"b","state":"printing","warnings":["connecting-to-device"]},{"name":"e","state":"idle","warnings":["media-jam-error"]},{"name":"a","state":"idle"}]}`)
+	if page := body(f.do("GET", "/", nil, "", f.session())); inOrder(page, `id="p-c"`, `id="p-e"`, `id="p-a"`, `id="p-b"`, `id="p-d"`) != nil {
+		t.Errorf("the order is wrong: %s", page)
+	}
+}
+
+func TestTheListsAddressSaysWhatItShowsAndWhereTheRefreshGoes(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const refresh, stop, start = `<meta http-equiv="refresh" content="10;url=%s">`, `Refreshes every 10 seconds. <a class="link" href="%s">Stop refreshing</a>`,
+		`Not refreshing. <a class="link" href="%s">Start refreshing</a>`
+	const added, removed, open = `role="status">office is added.</p>`, `role="status">photo is removed.</p>`, "3 pages"
+	const cannot, add = `role="alert">Can&#39;t reach the print server.</p>`, `href="/add"`
+	for _, tc := range []struct {
+		path         string
+		down         bool
+		target       string
+		line, change string
+		want, not    []string
+	}{
+		{path: "/", target: "/", line: stop, change: "/?refresh=off", want: []string{add, `href="/?jobs=office#p-office">Last 1 job</a>`}, not: []string{open, "role="}},
+		{path: "/?jobs=office", target: "/?jobs=office", line: stop, change: "/?jobs=office&amp;refresh=off", want: []string{open, `href="/#p-office">Hide</a>`}},
+		{path: "/?jobs=photo", target: "/?jobs=photo", line: stop, change: "/?jobs=photo&amp;refresh=off", not: []string{open}},
+		{path: "/?added=office", target: "/", line: stop, change: "/?added=office&amp;refresh=off", want: []string{added, `href="/?added=office&amp;jobs=office#p-office"`}},
+		{path: "/?added=office&jobs=office", target: "/?jobs=office", line: stop, change: "/?added=office&amp;jobs=office&amp;refresh=off", want: []string{added, open, `href="/?added=office#p-office">Hide</a>`}},
+		{path: "/?added=photo", target: "/", line: stop, change: "/?added=photo&amp;refresh=off", not: []string{"is added", "role="}},
+		{path: "/?removed=photo", target: "/", line: stop, change: "/?refresh=off&amp;removed=photo", want: []string{removed}},
+		{path: "/?removed=office", target: "/", line: stop, change: "/?refresh=off&amp;removed=office", not: []string{"is removed", "role="}},
+		{path: "/?refresh=off", line: start, change: "/", want: []string{`href="/?jobs=office&amp;refresh=off#p-office"`}},
+		{path: "/?jobs=office&refresh=off&removed=photo", line: start, change: "/?jobs=office", want: []string{open, removed, `href="/?refresh=off&amp;removed=photo#p-office">Hide</a>`}},
+		{path: "/?added=%3Cscript%3E&jobs=..%2Fx&refresh=on&to=https://evil.example.com", target: "/", line: stop, change: "/?refresh=off", not: []string{"%3Cscript", "evil", "..", "role="}},
+		{path: "/", down: true, target: "/", line: stop, change: "/?refresh=off", want: []string{cannot}, not: []string{add, "No printers yet"}},
+		{path: "/?added=office&jobs=office", down: true, target: "/?added=office&amp;jobs=office", line: stop, change: "/?added=office&amp;jobs=office&amp;refresh=off", want: []string{cannot}, not: []string{"is added", add}},
+		{path: "/?refresh=off&removed=photo", down: true, line: start, change: "/?removed=photo", want: []string{cannot}, not: []string{"is removed", add}},
+	} {
+		if f.agent.reply = nil; tc.down {
+			f.agent.reply = answer(500, `{}`)
+		}
+		page := body(f.do("GET", tc.path, nil, "", c))
+		want := append(tc.want, "Printers</h1>", fmt.Sprintf(tc.line, tc.change))
+		if tc.target != "" {
+			want = append(want, fmt.Sprintf(refresh, tc.target))
+		} else {
+			tc.not = append(tc.not, "http-equiv")
+		}
+		for _, text := range want {
+			if !strings.Contains(page, text) {
+				t.Errorf("%s, down %v: the page lacks %q", tc.path, tc.down, text)
+			}
+		}
+		for _, text := range tc.not {
+			if strings.Contains(page, text) {
+				t.Errorf("%s, down %v: the page has %q", tc.path, tc.down, text)
+			}
+		}
+		if err := inOrder(page, "Printers</h1>", " refreshing</a>", "</main>"); err != nil || strings.Contains(page, "role=") && inOrder(page, " refreshing</a>", "role=") != nil {
+			t.Errorf("%s, down %v: the refresh line is not under the title", tc.path, tc.down)
+		}
+	}
+}
+
 func TestAddAndRemove(t *testing.T) {
 	f := setup(t)
 	c := f.session()
-	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 {
-		t.Fatalf("add: %d", res.StatusCode)
+	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 || res.Header.Get("Location") != "/?added=den" {
+		t.Fatalf("add: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
-	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 waiting job will be lost") {
+	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 job will be lost.") {
 		t.Error("the confirmation does not say what is lost")
 	}
 	if res := f.do("GET", "/printers/nope/remove", nil, "", c); res.StatusCode != 404 {
 		t.Errorf("confirming an unknown printer: %d", res.StatusCode)
 	}
-	if res := f.do("POST", "/printers/office/remove", nil, origin, c); res.StatusCode != 303 {
-		t.Fatalf("remove: %d", res.StatusCode)
+	if res := f.do("POST", "/printers/office/remove", nil, origin, c); res.StatusCode != 303 || res.Header.Get("Location") != "/?removed=office" {
+		t.Fatalf("remove: %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 	if res := f.do("POST", "/printers/..%2Fx/remove", nil, origin, c); res.StatusCode != 404 {
 		t.Errorf("a name that is no name: %d", res.StatusCode)
@@ -355,6 +618,176 @@ func TestARefusedAddKeepsTheFormAndSaysWhy(t *testing.T) {
 		page := body(res)
 		if res.StatusCode != 422 || !strings.Contains(page, want) || !strings.Contains(page, `value="192.0.2.9"`) {
 			t.Errorf("%s: %d %s", code, res.StatusCode, page)
+		}
+	}
+}
+
+// field is the tag of one input of the add form.
+func field(t *testing.T, page, id string) string {
+	tag := regexp.MustCompile(`<input id="` + id + `"[^>]*>`).FindString(page)
+	if tag == "" {
+		t.Fatalf("no field %s in %s", id, page)
+	}
+	return tag
+}
+
+// marked says how a field of the add form is shown: as usual, refused, or refused with the focus.
+func marked(t *testing.T, page, id string) string {
+	tag := field(t, page, id)
+	refused := strings.Contains(tag, `aria-invalid="true"`)
+	if refused != strings.Contains(tag, `aria-describedby="`+id+`-error `+id+`-help"`) || refused != strings.Contains(page, `<p id="`+id+`-error" class="refused">`) ||
+		!refused && !strings.Contains(tag, `aria-describedby="`+id+`-help"`) {
+		t.Errorf("the field and its message do not agree: %s", tag)
+	}
+	switch focus := strings.Contains(tag, "autofocus"); {
+	case refused && focus:
+		return "refused, focus"
+	case refused:
+		return "refused"
+	case focus:
+		return "focus"
+	}
+	return ""
+}
+
+func TestARefusalIsShownWhereItBelongs(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for code, want := range map[string]struct{ text, name, address string }{
+		"bad_name":                 {"starts and ends with a letter or digit.</p>", "refused, focus", ""},
+		"name_in_use":              {"A printer with that name exists.", "refused, focus", ""},
+		"bad_address":              {"The address must be an IPv4 address", "", "refused, focus"},
+		"not_a_driverless_printer": {"No driverless printer answered there.", "", "refused, focus"},
+		"busy":                     {`role="alert">Another change is running. Try again in a minute.</p>`, "", ""},
+		"cups_failed":              {`role="alert">The print server could not do it. Try again in a minute.</p>`, "", ""},
+		"cups_unreachable":         {`role="alert">The print server could not do it. Try again in a minute.</p>`, "", ""},
+	} {
+		f.agent.reply = answer(409, fmt.Sprintf(`{"error":%q}`, code))
+		page := body(f.do("POST", "/add", url.Values{"name": {"den"}, "address": {"192.0.2.9"}}, origin, c))
+		if !strings.Contains(page, want.text) || marked(t, page, "name") != want.name || marked(t, page, "address") != want.address ||
+			strings.Contains(page, `role="alert"`) != (want.name+want.address == "") {
+			t.Errorf("%s: %s", code, page)
+		}
+	}
+}
+
+func TestABlankOrMalformedFieldIsRefusedBeforeTheAgentIsAsked(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const badName, badAddress = "A name is 1 to 32 lowercase letters", "The address must be an IPv4 address"
+	for _, tc := range []struct{ name, address, nameMark, addressMark string }{
+		{"", "", "refused, focus", "refused"},
+		{"Office 2", "printer.local", "refused, focus", "refused"},
+		{"office-", "192.168.1.30", "refused, focus", ""},
+		{"office", "192.168.1", "", "refused, focus"},
+		{"office", "192.168.1.300", "", "refused, focus"},
+		{"office", "::1", "", "refused, focus"},
+	} {
+		res := f.do("POST", "/add", url.Values{"name": {tc.name}, "address": {tc.address}}, origin, c)
+		page := body(res)
+		if res.StatusCode != 422 || marked(t, page, "name") != tc.nameMark || marked(t, page, "address") != tc.addressMark ||
+			strings.Contains(page, badName) != (tc.nameMark != "") || strings.Contains(page, badAddress) != (tc.addressMark != "") ||
+			!strings.Contains(field(t, page, "name"), `value="`+tc.name+`"`) || !strings.Contains(field(t, page, "address"), `value="`+tc.address+`"`) {
+			t.Errorf("%q, %q: %d %s", tc.name, tc.address, res.StatusCode, page)
+		}
+	}
+	if len(f.agent.calls) != 0 {
+		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestTheAddFormSaysWhatToExpect(t *testing.T) {
+	f := setup(t)
+	page := body(f.do("GET", "/add", nil, "", f.session()))
+	if err := inOrder(page, " novalidate>", `id="address-help"`, "Adding can take two minutes. Press Add once and keep this page open.", "<button>Add</button>",
+		`<a class="button quiet" href="/">Cancel</a>`); err != nil {
+		t.Error(err)
+	}
+	if strings.Contains(page, "inputmode") || marked(t, page, "name")+marked(t, page, "address") != "" {
+		t.Errorf("the empty form: %s", page)
+	}
+}
+
+func TestTheListDecidesWhenAChangeIsNotConfirmed(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const lost, down = "{}", ""
+	const den, other = `{"time":1000,"printers":[{"name":"den","address":"192.0.2.9","jobs":[{"id":1}]}]}`, `{"time":1000,"printers":[{"name":"den","address":"192.0.2.8"}]}`
+	const none = `{"time":1000,"printers":[]}`
+	const unconfirmed = `role="alert">The print server did not confirm it. Try again.</p>`
+	const unknown = `role="alert">Can&#39;t reach the print server. It may or may not have made the change. <a class="link" href="/">Look at the list</a></p>`
+	const busy, inUse = `role="alert">Another change is running. Try again in a minute.</p>`, "A printer with that name exists."
+	for _, tc := range []struct {
+		path, answer, list string
+		location           string
+		want, not          []string
+	}{
+		{path: "/add", answer: lost, list: den, location: "/?added=den"},
+		{path: "/add", answer: lost, list: other, want: []string{unconfirmed}},
+		{path: "/add", answer: lost, list: none, want: []string{unconfirmed}},
+		{path: "/add", answer: lost, list: down, want: []string{unknown}},
+		{path: "/add", answer: "name_in_use", list: den, location: "/?added=den"},
+		{path: "/add", answer: "name_in_use", list: other, want: []string{inUse}},
+		{path: "/add", answer: "name_in_use", list: down, want: []string{inUse}},
+		{path: "/add", answer: "busy", list: den, want: []string{busy}},
+		{path: "/printers/den/remove", answer: "no_such_printer", list: down, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: lost, list: none, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: lost, list: den, want: []string{unconfirmed, "1 job will be lost."}},
+		{path: "/printers/den/remove", answer: lost, list: down, want: []string{unknown}, not: []string{"will be lost", "No job"}},
+		{path: "/printers/den/remove", answer: "busy", list: none, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: "busy", list: other, want: []string{busy, "No job is waiting."}},
+		{path: "/printers/den/remove", answer: "busy", list: down, want: []string{busy}, not: []string{"will be lost", "No job"}},
+	} {
+		f.agent.reply = func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && tc.list != down:
+				fmt.Fprint(w, tc.list)
+			case r.Method == http.MethodGet || tc.answer == lost:
+				answer(500, "{}")(w, r)
+			default:
+				answer(409, fmt.Sprintf(`{"error":%q}`, tc.answer))(w, r)
+			}
+		}
+		res := f.do("POST", tc.path, url.Values{"name": {"den"}, "address": {"192.0.2.9"}}, origin, c)
+		page := body(res)
+		if tc.location != "" {
+			if res.StatusCode != 303 || res.Header.Get("Location") != tc.location {
+				t.Errorf("%s, %q, %q: %d %s", tc.path, tc.answer, tc.list, res.StatusCode, page)
+			}
+			continue
+		}
+		if tc.path == "/add" {
+			tc.want = append(tc.want, `value="den"`, `value="192.0.2.9"`)
+		} else {
+			tc.want = append(tc.want, "Remove den?</h1>", `action="/printers/den/remove"`, "Devices that use it can't print until", `<button class="danger">Remove</button>`, `<a class="button quiet" href="/">Cancel</a>`)
+		}
+		for _, text := range tc.want {
+			if res.StatusCode < 400 || !strings.Contains(page, text) {
+				t.Errorf("%s, %q, %q: %d, the page lacks %q", tc.path, tc.answer, tc.list, res.StatusCode, text)
+			}
+		}
+		for _, text := range append(tc.not, "Not removed") {
+			if strings.Contains(page, text) {
+				t.Errorf("%s, %q, %q: the page has %q", tc.path, tc.answer, tc.list, text)
+			}
+		}
+	}
+}
+
+func TestAChangeIsFinishedWhateverTheBrowserDoes(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	for path, want := range map[string]string{"/add": `POST /v1/printers {"address":"192.0.2.9","name":"den"}`, "/printers/office/remove": "DELETE /v1/printers/office "} {
+		r := httptest.NewRequest("POST", origin+path, strings.NewReader("name=den&address=192.0.2.9")).WithContext(gone)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		r.AddCookie(c)
+		f.agent.calls = nil
+		f.handler.ServeHTTP(httptest.NewRecorder(), r)
+		if fmt.Sprint(f.agent.calls) != fmt.Sprint([]string{want}) {
+			t.Errorf("%s: the agent was asked %q", path, f.agent.calls)
 		}
 	}
 }
