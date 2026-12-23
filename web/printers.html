@@ -7,23 +7,27 @@
 <section class="card" aria-labelledby="p-{{.Name}}">
 <div class="row">
 <h2 id="p-{{.Name}}">{{.Name}}</h2>
-<span class="state {{.State}}">{{.State}}</span>
+<span class="state {{.State}}">{{capital .State}}</span>
 </div>
-{{if .Warnings}}<p class="warning">{{range $i, $w := .Warnings}}{{if $i}}, {{end}}{{words $w}}{{end}}{{if .Message}}: {{.Message}}{{end}}</p>{{end}}
-<dl>
-<dt>Address to add on a device</dt><dd><code>ipp://{{$server}}/printers/{{.Name}}</code></dd>
-{{if .Address}}<dt>Printer</dt><dd>{{.Address}}</dd>{{end}}
-{{range .Supplies}}<dt>{{.Name}}</dt><dd>{{.Percent}}%</dd>{{end}}
-</dl>
+{{$reasons := reasons .}}
+{{if or $reasons (eq .State "stopped")}}<div class="reasons">
+{{range $reasons}}{{if .Error}}<p class="error"><strong>{{.Text}}</strong></p>{{else}}<p class="warning">{{.Text}}</p>{{end}}
+{{end}}{{if .Message}}<p class="{{if needsHand .}}error{{else}}warning{{end}}">{{.Message}}</p>{{end}}
+</div>{{end}}
 {{if .Jobs}}
-<h3>{{plural (len .Jobs) "job" "jobs"}} waiting</h3>
-<ul>{{range .Jobs}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{.State}} · {{.User}}{{with ago $now .Created}} · {{.}}{{end}}</span></li>{{end}}</ul>
+<h3>{{queue .Jobs}}</h3>
+<ul>{{range .Jobs}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{capital .State}} · {{.User}}{{with ago $now .Created}} · {{.}}{{end}}</span></li>{{end}}</ul>
 {{else}}<p class="meta">Nothing waiting.</p>{{end}}
 {{if .Finished}}
 <details><summary>Last {{plural (len .Finished) "job" "jobs"}}</summary>
-<ul>{{range .Finished}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{.State}} · {{.User}}{{if .Pages}} · {{plural .Pages "page" "pages"}}{{end}}{{with ago $now .Finished}} · {{.}}{{end}}</span></li>{{end}}</ul>
+<ul>{{range .Finished}}<li><span class="title">{{or .Title "Untitled"}}</span> <span class="meta">{{capital .State}} · {{.User}}{{if .Pages}} · {{plural .Pages "page" "pages"}}{{end}}{{with ago $now .Finished}} · {{.}}{{end}}</span></li>{{end}}</ul>
 </details>{{end}}
-<p class="actions"><a class="danger" href="/printers/{{.Name}}/remove">Remove</a></p>
+{{if .Supplies}}<dl class="supplies">{{range .Supplies}}<dt>{{.Name}}</dt><dd>{{.Percent}}%</dd>{{end}}</dl>{{end}}
+<dl>
+<dt>Address to add on a device</dt><dd><code>ipp://{{$server}}<wbr>/printers/<wbr>{{.Name}}</code></dd>
+{{if .Address}}<dt>Address on the home network</dt><dd>{{if .Model}}{{.Model}} · {{end}}{{.Address}}</dd>{{end}}
+</dl>
+<p class="actions"><a class="danger" href="/printers/{{.Name}}/remove" aria-label="Remove {{.Name}}">Remove</a></p>
 </section>
 {{end}}
 <p class="meta">Refreshes every 10 seconds.</p>

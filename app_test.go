@@ -293,7 +293,7 @@ func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
 	f := setup(t)
 	res := f.do("GET", "/", nil, "", f.session())
 	page := body(res)
-	for _, want := range []string{"ipp://print.ts.example.com/printers/office", "out of paper", "&lt;script&gt;x&lt;/script&gt;", "1 job waiting",
+	for _, want := range []string{"ipp://print.ts.example.com<wbr>/printers/<wbr>office", "Out of paper", "&lt;script&gt;x&lt;/script&gt;", ">1 waiting<",
 		"10 min ago", "3 pages", "Untitled", "40%", `http-equiv="refresh" content="10"`, "/printers/office/remove"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
@@ -310,13 +310,77 @@ func TestThePageShowsPrintersAndEscapesTitles(t *testing.T) {
 	}
 }
 
+// inOrder says which of the texts is missing from page, or stands before the one named ahead of it.
+func inOrder(page string, texts ...string) error {
+	for _, text := range texts {
+		_, after, found := strings.Cut(page, text)
+		if !found {
+			return fmt.Errorf("%q is missing or too early", text)
+		}
+		page = after
+	}
+	return nil
+}
+
+func answer(status int, text string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		fmt.Fprint(w, text)
+	}
+}
+
+func TestACardSaysFirstWhatIsWrongAndWhatPrints(t *testing.T) {
+	f := setup(t)
+	f.agent.reply = answer(200, `{"time":1000,"printers":[{"name":"office","model":"HP 9010","address":"192.0.2.76","state":"printing",
+		"message":"Load A4","warnings":["marker-supply-low-warning","media-empty-error"],"supplies":[{"name":"Black ink","percent":40}],
+		"jobs":[{"id":2,"title":"One","user":"alice","state":"printing","created":990},{"id":3,"title":"Two","user":"bob","state":"waiting","created":990},
+			{"id":4,"title":"Three","user":"bob","state":"waiting","created":990}],
+		"finished":[{"id":1,"title":"Old","user":"bob","state":"done","finished":990}]}]}`)
+	page := body(f.do("GET", "/", nil, "", f.session()))
+	if err := inOrder(page, `<h2 id="p-office">office</h2>`, `<span class="state printing">Printing</span>`,
+		`<p class="error"><strong>Out of paper</strong></p>`, `<p class="warning">Ink or toner low</p>`, "Load A4", "1 printing, 2 waiting",
+		"One", "Printing · alice", "Two", "Waiting · bob", "Last 1 job", "Black ink", "40%", "Address to add on a device", "/printers/<wbr>office",
+		"Address on the home network", "HP 9010 · 192.0.2.76", `href="/printers/office/remove" aria-label="Remove office"`); err != nil {
+		t.Errorf("%v in %s", err, page)
+	}
+}
+
+func TestAReasonIsSaidWithItsWeight(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for name, tc := range map[string]struct{ state, message, warnings, want, not string }{
+		"a warning":            {state: "idle", warnings: `"toner-low-warning"`, want: `<p class="warning">Toner low</p>`},
+		"a report":             {state: "idle", warnings: `"marker-supply-empty-report"`, want: `<p class="warning">Out of ink or toner</p>`},
+		"an error":             {state: "idle", warnings: `"toner-empty-error"`, want: `<p class="error"><strong>Out of toner</strong></p>`},
+		"no ending":            {state: "idle", warnings: `"offline"`, want: `<p class="error"><strong>Not answering</strong></p>`},
+		"a job that starts":    {state: "printing", warnings: `"connecting-to-device"`, want: `<p class="warning">Connecting</p>`},
+		"stopped, no reason":   {state: "stopped", message: "Paused by hand", want: `<p class="error">Paused by hand</p>`},
+		"idle, only a message": {state: "idle", message: "Sleeping", not: "Sleeping"},
+	} {
+		f.agent.reply = answer(200, fmt.Sprintf(`{"time":1000,"printers":[{"name":"office","state":%q,"message":%q,"warnings":[%s]}]}`, tc.state, tc.message, tc.warnings))
+		page := body(f.do("GET", "/", nil, "", c))
+		if !strings.Contains(page, tc.want) || tc.not != "" && strings.Contains(page, tc.not) {
+			t.Errorf("%s: %s", name, page)
+		}
+	}
+}
+
+func TestPrintersThatNeedAHandComeFirst(t *testing.T) {
+	f := setup(t)
+	f.agent.reply = answer(200, `{"time":1000,"printers":[{"name":"d","state":"idle","warnings":["toner-low-warning"]},{"name":"c","state":"stopped"},
+		{"name":"b","state":"printing","warnings":["connecting-to-device"]},{"name":"e","state":"idle","warnings":["media-jam-error"]},{"name":"a","state":"idle"}]}`)
+	if page := body(f.do("GET", "/", nil, "", f.session())); inOrder(page, `id="p-c"`, `id="p-e"`, `id="p-a"`, `id="p-b"`, `id="p-d"`) != nil {
+		t.Errorf("the order is wrong: %s", page)
+	}
+}
+
 func TestAddAndRemove(t *testing.T) {
 	f := setup(t)
 	c := f.session()
 	if res := f.do("POST", "/add", url.Values{"name": {" den "}, "address": {"192.0.2.9"}}, origin, c); res.StatusCode != 303 {
 		t.Fatalf("add: %d", res.StatusCode)
 	}
-	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 waiting job will be lost") {
+	if page := body(f.do("GET", "/printers/office/remove", nil, "", c)); !strings.Contains(page, "1 job will be lost.") {
 		t.Error("the confirmation does not say what is lost")
 	}
 	if res := f.do("GET", "/printers/nope/remove", nil, "", c); res.StatusCode != 404 {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ func newApp(c config, log *slog.Logger) *app {
 	a := &app{c: c, log: log, agent: newAgent(c.agentURL, c.agentToken), sealer: newSealer(c.sealKey), now: time.Now,
 		provider: &provider{c: c, client: &http.Client{Timeout: 15 * time.Second}}, pages: map[string]*template.Template{}}
 	for _, page := range []string{"printers", "add", "remove", "message"} {
-		a.pages[page] = template.Must(template.New("layout.html").Funcs(template.FuncMap{"ago": ago, "words": words, "plural": plural}).
+		a.pages[page] = template.Must(template.New("layout.html").Funcs(template.FuncMap{"ago": ago, "capital": capital, "needsHand": needsHand, "plural": plural, "queue": queue, "reasons": reasons}).
 			ParseFS(files, "web/layout.html", "web/"+page+".html"))
 	}
 	return a
@@ -125,6 +126,15 @@ func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
 		a.log.Error("list", "error", err.Error())
 		status, v.Error = http.StatusBadGateway, "Can't reach the print server. This page tries again every 10 seconds."
 	}
+	slices.SortStableFunc(v.Listing.Printers, func(x, y printer) int {
+		if needsHand(x) != needsHand(y) {
+			if needsHand(x) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.Name, y.Name)
+	})
 	a.render(w, status, "printers", v)
 }
 
@@ -230,28 +240,86 @@ func ago(now, then int64) string {
 	}
 }
 
+type reason struct {
+	Text  string
+	Error bool
+}
+
+// reasons turns a printer's keywords into text, errors first.
+func reasons(p printer) []reason {
+	var all []reason
+	for _, first := range []bool{true, false} {
+		for _, keyword := range p.Warnings {
+			if isError(keyword) == first {
+				all = append(all, reason{capital(words(keyword)), first})
+			}
+		}
+	}
+	return all
+}
+
+// isError also counts a keyword with no weight, but not the one a printer may report for a moment as a job starts.
+func isError(keyword string) bool {
+	return keyword != "connecting-to-device" && !strings.HasSuffix(keyword, "-warning") && !strings.HasSuffix(keyword, "-report")
+}
+
+func needsHand(p printer) bool {
+	return p.State == "stopped" || slices.ContainsFunc(p.Warnings, isError)
+}
+
+// queue counts the jobs of a queue, the one that prints apart.
+func queue(jobs []job) string {
+	printing := 0
+	for _, j := range jobs {
+		if j.State == "printing" {
+			printing++
+		}
+	}
+	switch waiting := len(jobs) - printing; {
+	case printing == 0:
+		return fmt.Sprintf("%d waiting", waiting)
+	case waiting == 0:
+		return fmt.Sprintf("%d printing", printing)
+	default:
+		return fmt.Sprintf("%d printing, %d waiting", printing, waiting)
+	}
+}
+
 // words turns a printer's keyword, such as media-empty-error, into text.
 func words(reason string) string {
 	for _, suffix := range []string{"-error", "-warning", "-report"} {
 		reason = strings.TrimSuffix(reason, suffix)
 	}
 	switch reason {
-	case "offline", "connecting-to-device", "timed-out":
+	case "offline", "timed-out":
 		return "not answering"
+	case "connecting-to-device":
+		return "connecting"
 	case "media-empty", "media-needed":
 		return "out of paper"
 	case "media-low":
 		return "paper low"
 	case "media-jam":
 		return "paper jam"
-	case "toner-low", "marker-supply-low":
+	case "toner-low":
 		return "toner low"
-	case "toner-empty", "marker-supply-empty":
+	case "toner-empty":
 		return "out of toner"
+	case "marker-supply-low":
+		return "ink or toner low"
+	case "marker-supply-empty":
+		return "out of ink or toner"
 	case "door-open", "cover-open", "interlock-open":
 		return "cover open"
 	}
 	return strings.ReplaceAll(reason, "-", " ")
+}
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func plural(n int, one, many string) string {
