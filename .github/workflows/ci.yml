@@ -52,14 +52,14 @@ jobs:
         run: |
           image=ghcr.io/davcs86/printqueue
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag printqueue:ci "$image:$GITHUB_SHA"
-          docker push "$image:$GITHUB_SHA"
-          docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          # skopeo, not docker push: that mounts base layers from an image the runner came with, and ghcr.io then
+          # answers "unknown blob".
+          skopeo copy --digestfile digest docker-daemon:printqueue:ci "docker://$image:$GITHUB_SHA"
+          echo "$image@$(cat digest)" | tee -a "$GITHUB_STEP_SUMMARY"
           # A re-run of an older commit must not move :main back.
           head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
           if [ "$head" != "$GITHUB_SHA" ]; then
             echo ":main was not moved: $GITHUB_SHA is no longer main's head" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          docker tag printqueue:ci "$image:main"
-          docker push "$image:main"
+          skopeo copy "docker://$image@$(cat digest)" "docker://$image:main"
