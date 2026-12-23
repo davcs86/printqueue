@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -150,16 +152,18 @@ func (p place) WithJobs(name string) place {
 type view struct {
 	Title, User, Error string
 	// Refresh is the address the page opens again by itself; empty when it does not.
-	Refresh       string
-	StopOrStart   place
-	Place         place
-	Done          string
-	Listing       listing
-	Server        string
-	Printer       printer
-	Name, Address string
-	Text          string
-	SignIn        bool
+	Refresh            string
+	StopOrStart, Place place
+	Done               string
+	Listing            listing
+	Server             string
+	Printer            printer
+	// Unread: the list could not be read, so the printer's jobs are not known. Look: link to the list.
+	Unread, Look            bool
+	Name, Address           string
+	NameError, AddressError string
+	Text                    string
+	SignIn                  bool
 }
 
 func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
@@ -168,8 +172,7 @@ func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
 	status, next := http.StatusOK, here
 	next.Stopped = false
 	var err error
-	if v.Listing, err = a.agent.list(r.Context()); err != nil {
-		a.log.Error("list", "error", err.Error())
+	if v.Listing, err = a.list(r); err != nil {
 		status, v.Error = http.StatusBadGateway, "Can't reach the print server."
 	} else {
 		next.Added, next.Removed = "", ""
@@ -197,11 +200,50 @@ func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
 	a.render(w, status, "printers", v)
 }
 
+func (a *app) list(r *http.Request) (listing, error) {
+	l, err := a.agent.list(r.Context())
+	if err != nil {
+		a.log.Error("list", "error", err.Error())
+	}
+	return l, err
+}
+
 func (a *app) add(w http.ResponseWriter, r *http.Request, user string) {
 	name, address := strings.TrimSpace(r.PostFormValue("name")), strings.TrimSpace(r.PostFormValue("address"))
-	if err := a.agent.add(r.Context(), name, address); err != nil {
+	v := view{Title: "Add a printer", User: user, Name: name, Address: address}
+	if !validName.MatchString(name) {
+		_, v.NameError = explain(agentError{"bad_name"})
+	}
+	if ip, err := netip.ParseAddr(address); err != nil || !ip.Is4() {
+		_, v.AddressError = explain(agentError{"bad_address"})
+	}
+	if v.NameError != "" || v.AddressError != "" {
+		a.render(w, http.StatusUnprocessableEntity, "add", v)
+		return
+	}
+	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
+	if err := a.agent.add(context.WithoutCancel(r.Context()), name, address); err != nil {
 		a.log.Warn("add", "user", user, "printer", clip(name), "address", clip(address), "error", err.Error())
-		a.render(w, http.StatusUnprocessableEntity, "add", view{Title: "Add a printer", User: user, Name: name, Address: address, Error: explain(err)})
+		field, text := explain(err)
+		if text == "" || errors.Is(err, agentError{"name_in_use"}) {
+			l, unread := a.list(r)
+			if p, listed := l.find(name); listed && p.Address == address {
+				http.Redirect(w, r, place{Added: name}.String(), http.StatusSeeOther)
+				return
+			}
+			if text == "" {
+				text, v.Look = unconfirmed(unread)
+			}
+		}
+		switch field {
+		case "name":
+			v.NameError = text
+		case "address":
+			v.AddressError = text
+		default:
+			v.Error = text
+		}
+		a.render(w, http.StatusUnprocessableEntity, "add", v)
 		return
 	}
 	a.log.Info("add", "user", user, "printer", name, "address", address)
@@ -209,9 +251,8 @@ func (a *app) add(w http.ResponseWriter, r *http.Request, user string) {
 }
 
 func (a *app) confirmRemove(w http.ResponseWriter, r *http.Request, user string) {
-	l, err := a.agent.list(r.Context())
+	l, err := a.list(r)
 	if err != nil {
-		a.log.Error("list", "error", err.Error())
 		a.message(w, http.StatusBadGateway, "Can't reach the print server", "Nothing was changed.", false)
 		return
 	}
@@ -228,13 +269,30 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 		a.message(w, http.StatusNotFound, "No such printer", "", false)
 		return
 	}
-	if err := a.agent.remove(r.Context(), name); err != nil {
-		a.log.Warn("remove", "user", user, "printer", name, "error", err.Error())
-		a.message(w, http.StatusBadGateway, "Not removed", explain(err), false)
+	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
+	err := a.agent.remove(context.WithoutCancel(r.Context()), name)
+	if err == nil {
+		a.log.Info("remove", "user", user, "printer", name)
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
 		return
 	}
-	a.log.Info("remove", "user", user, "printer", name)
-	http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
+	a.log.Warn("remove", "user", user, "printer", name, "error", err.Error())
+	if errors.Is(err, agentError{"no_such_printer"}) {
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
+		return
+	}
+	l, unread := a.list(r)
+	p, listed := l.find(name)
+	if unread == nil && !listed {
+		http.Redirect(w, r, place{Removed: name}.String(), http.StatusSeeOther)
+		return
+	}
+	p.Name = name
+	v := view{Title: "Remove " + name + "?", User: user, Printer: p, Unread: unread != nil}
+	if _, v.Error = explain(err); v.Error == "" {
+		v.Error, v.Look = unconfirmed(unread)
+	}
+	a.render(w, http.StatusBadGateway, "remove", v)
 }
 
 func (a *app) message(w http.ResponseWriter, status int, title, text string, signIn bool) {
@@ -258,27 +316,34 @@ func (a *app) render(w http.ResponseWriter, status int, page string, v view) {
 	_, _ = out.WriteTo(w)
 }
 
-func explain(err error) string {
+// explain gives a refusal's sentence and the field of the add form it is about, if any; no text when nobody answered.
+func explain(err error) (field, text string) {
 	var refused agentError
 	if errors.As(err, &refused) {
 		switch refused.code {
 		case "bad_name":
-			return "A name is 1 to 32 lowercase letters, digits and dashes, and starts and ends with a letter or digit."
+			return "name", "A name is 1 to 32 lowercase letters, digits and dashes, and starts and ends with a letter or digit."
 		case "bad_address":
-			return "The address must be an IPv4 address on the printers' network, such as 192.168.1.20."
+			return "address", "The address must be an IPv4 address on the printers' network, such as 192.168.1.20."
 		case "name_in_use":
-			return "A printer with that name exists. Remove it first, or choose another name."
+			return "name", "A printer with that name exists. Remove it first, or choose another name."
 		case "not_a_driverless_printer":
-			return "No driverless printer answered there. Check the address, that the printer is on, and that it supports AirPrint, Mopria or IPP Everywhere."
+			return "address", "No driverless printer answered there. Check the address, that the printer is on, and that it supports AirPrint, Mopria or IPP Everywhere."
 		case "busy":
-			return "Another change is running. Try again in a minute."
-		case "no_such_printer":
-			return "That printer is already gone."
+			return "", "Another change is running. Try again in a minute."
 		case "cups_failed", "cups_unreachable":
-			return "The print server could not do it. Try again; its log says why."
+			return "", "The print server could not do it. Try again in a minute."
 		}
 	}
-	return "Can't reach the print server. It may or may not have made the change: look at the list before trying again."
+	return "", ""
+}
+
+// unconfirmed is for a change that got no answer and does not show in the list, or whose list is unread too.
+func unconfirmed(unread error) (text string, look bool) {
+	if unread != nil {
+		return "Can't reach the print server. It may or may not have made the change.", true
+	}
+	return "The print server did not confirm it. Try again.", false
 }
 
 func ago(now, then int64) string {

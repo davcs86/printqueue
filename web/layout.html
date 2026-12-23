@@ -17,3 +17,4 @@
 </main>
 </body>
 </html>
+{{define "alert"}}{{if .Error}}<p class="error" role="alert">{{.Error}}{{if .Look}} <a class="link" href="/">Look at the list</a>{{end}}</p>{{end}}{{end}}

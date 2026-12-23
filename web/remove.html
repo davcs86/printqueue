@@ -1,8 +1,9 @@
 {{define "content"}}
+{{template "alert" .}}
 <h1>{{.Title}}</h1>
 <form class="card" method="post" action="/printers/{{.Printer.Name}}/remove">
-{{if .Printer.Jobs}}<p class="error">{{plural (len .Printer.Jobs) "job" "jobs"}} will be lost.</p>{{else}}<p>No job is waiting.</p>{{end}}
+{{if .Unread}}{{else if .Printer.Jobs}}<p class="error">{{plural (len .Printer.Jobs) "job" "jobs"}} will be lost.</p>{{else}}<p>No job is waiting.</p>{{end}}
 <p>Devices that use it can't print until a printer with the same name is added again.</p>
-<p class="actions"><button class="danger">Remove</button> <a href="/">Cancel</a></p>
+<p class="actions"><button class="danger">Remove</button> <a class="button quiet" href="/">Cancel</a></p>
 </form>
 {{end}}

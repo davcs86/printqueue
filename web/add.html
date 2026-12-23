@@ -1,14 +1,16 @@
 {{define "content"}}
 <h1>Add a printer</h1>
-{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-<form class="card" method="post" action="/add">
+{{template "alert" .}}
+<form class="card" method="post" action="/add" novalidate>
 <label for="name">Name</label>
-<input id="name" name="name" value="{{.Name}}" required maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?" autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="name-help">
-<p id="name-help" class="meta">Lowercase letters, digits and dashes. Devices use it in the printer's address.</p>
+<input id="name" name="name" value="{{.Name}}" required maxlength="32" autocapitalize="none" autocomplete="off" spellcheck="false"{{if .NameError}} aria-invalid="true" aria-describedby="name-error name-help" autofocus{{else}} aria-describedby="name-help"{{end}}>
+{{if .NameError}}<p id="name-error" class="refused">{{.NameError}}</p>{{end}}
+<p id="name-help" class="help meta">Lowercase letters, digits and dashes. Devices use it in the printer's address.</p>
 <label for="address">Address on the home network</label>
-<input id="address" name="address" value="{{.Address}}" required maxlength="15" inputmode="decimal" autocomplete="off" aria-describedby="address-help">
-<p id="address-help" class="meta">The printer's IPv4 address. Give the printer one that never changes. It must support AirPrint, Mopria or IPP Everywhere.</p>
-<p class="actions"><button>Add</button> <a href="/">Cancel</a></p>
-<p class="meta">The print server asks the printer what it can do. That can take two minutes on slow Wi-Fi.</p>
+<input id="address" name="address" value="{{.Address}}" required maxlength="15" autocomplete="off"{{if .AddressError}} aria-invalid="true" aria-describedby="address-error address-help"{{if not .NameError}} autofocus{{end}}{{else}} aria-describedby="address-help"{{end}}>
+{{if .AddressError}}<p id="address-error" class="refused">{{.AddressError}}</p>{{end}}
+<p id="address-help" class="help meta">The printer's IPv4 address. Give the printer one that never changes. It must support AirPrint, Mopria or IPP Everywhere.</p>
+<p class="meta">Adding can take two minutes. Press Add once and keep this page open.</p>
+<p class="actions"><button>Add</button> <a class="button quiet" href="/">Cancel</a></p>
 </form>
 {{end}}

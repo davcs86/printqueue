@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -474,6 +476,176 @@ func TestARefusedAddKeepsTheFormAndSaysWhy(t *testing.T) {
 		page := body(res)
 		if res.StatusCode != 422 || !strings.Contains(page, want) || !strings.Contains(page, `value="192.0.2.9"`) {
 			t.Errorf("%s: %d %s", code, res.StatusCode, page)
+		}
+	}
+}
+
+// field is the tag of one input of the add form.
+func field(t *testing.T, page, id string) string {
+	tag := regexp.MustCompile(`<input id="` + id + `"[^>]*>`).FindString(page)
+	if tag == "" {
+		t.Fatalf("no field %s in %s", id, page)
+	}
+	return tag
+}
+
+// marked says how a field of the add form is shown: as usual, refused, or refused with the focus.
+func marked(t *testing.T, page, id string) string {
+	tag := field(t, page, id)
+	refused := strings.Contains(tag, `aria-invalid="true"`)
+	if refused != strings.Contains(tag, `aria-describedby="`+id+`-error `+id+`-help"`) || refused != strings.Contains(page, `<p id="`+id+`-error" class="refused">`) ||
+		!refused && !strings.Contains(tag, `aria-describedby="`+id+`-help"`) {
+		t.Errorf("the field and its message do not agree: %s", tag)
+	}
+	switch focus := strings.Contains(tag, "autofocus"); {
+	case refused && focus:
+		return "refused, focus"
+	case refused:
+		return "refused"
+	case focus:
+		return "focus"
+	}
+	return ""
+}
+
+func TestARefusalIsShownWhereItBelongs(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	for code, want := range map[string]struct{ text, name, address string }{
+		"bad_name":                 {"starts and ends with a letter or digit.</p>", "refused, focus", ""},
+		"name_in_use":              {"A printer with that name exists.", "refused, focus", ""},
+		"bad_address":              {"The address must be an IPv4 address", "", "refused, focus"},
+		"not_a_driverless_printer": {"No driverless printer answered there.", "", "refused, focus"},
+		"busy":                     {`role="alert">Another change is running. Try again in a minute.</p>`, "", ""},
+		"cups_failed":              {`role="alert">The print server could not do it. Try again in a minute.</p>`, "", ""},
+		"cups_unreachable":         {`role="alert">The print server could not do it. Try again in a minute.</p>`, "", ""},
+	} {
+		f.agent.reply = answer(409, fmt.Sprintf(`{"error":%q}`, code))
+		page := body(f.do("POST", "/add", url.Values{"name": {"den"}, "address": {"192.0.2.9"}}, origin, c))
+		if !strings.Contains(page, want.text) || marked(t, page, "name") != want.name || marked(t, page, "address") != want.address ||
+			strings.Contains(page, `role="alert"`) != (want.name+want.address == "") {
+			t.Errorf("%s: %s", code, page)
+		}
+	}
+}
+
+func TestABlankOrMalformedFieldIsRefusedBeforeTheAgentIsAsked(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const badName, badAddress = "A name is 1 to 32 lowercase letters", "The address must be an IPv4 address"
+	for _, tc := range []struct{ name, address, nameMark, addressMark string }{
+		{"", "", "refused, focus", "refused"},
+		{"Office 2", "printer.local", "refused, focus", "refused"},
+		{"office-", "192.168.1.30", "refused, focus", ""},
+		{"office", "192.168.1", "", "refused, focus"},
+		{"office", "192.168.1.300", "", "refused, focus"},
+		{"office", "::1", "", "refused, focus"},
+	} {
+		res := f.do("POST", "/add", url.Values{"name": {tc.name}, "address": {tc.address}}, origin, c)
+		page := body(res)
+		if res.StatusCode != 422 || marked(t, page, "name") != tc.nameMark || marked(t, page, "address") != tc.addressMark ||
+			strings.Contains(page, badName) != (tc.nameMark != "") || strings.Contains(page, badAddress) != (tc.addressMark != "") ||
+			!strings.Contains(field(t, page, "name"), `value="`+tc.name+`"`) || !strings.Contains(field(t, page, "address"), `value="`+tc.address+`"`) {
+			t.Errorf("%q, %q: %d %s", tc.name, tc.address, res.StatusCode, page)
+		}
+	}
+	if len(f.agent.calls) != 0 {
+		t.Errorf("the agent was called: %v", f.agent.calls)
+	}
+}
+
+func TestTheAddFormSaysWhatToExpect(t *testing.T) {
+	f := setup(t)
+	page := body(f.do("GET", "/add", nil, "", f.session()))
+	if err := inOrder(page, " novalidate>", `id="address-help"`, "Adding can take two minutes. Press Add once and keep this page open.", "<button>Add</button>",
+		`<a class="button quiet" href="/">Cancel</a>`); err != nil {
+		t.Error(err)
+	}
+	if strings.Contains(page, "inputmode") || marked(t, page, "name")+marked(t, page, "address") != "" {
+		t.Errorf("the empty form: %s", page)
+	}
+}
+
+func TestTheListDecidesWhenAChangeIsNotConfirmed(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	const lost, down = "{}", ""
+	const den, other = `{"time":1000,"printers":[{"name":"den","address":"192.0.2.9","jobs":[{"id":1}]}]}`, `{"time":1000,"printers":[{"name":"den","address":"192.0.2.8"}]}`
+	const none = `{"time":1000,"printers":[]}`
+	const unconfirmed = `role="alert">The print server did not confirm it. Try again.</p>`
+	const unknown = `role="alert">Can&#39;t reach the print server. It may or may not have made the change. <a class="link" href="/">Look at the list</a></p>`
+	const busy, inUse = `role="alert">Another change is running. Try again in a minute.</p>`, "A printer with that name exists."
+	for _, tc := range []struct {
+		path, answer, list string
+		location           string
+		want, not          []string
+	}{
+		{path: "/add", answer: lost, list: den, location: "/?added=den"},
+		{path: "/add", answer: lost, list: other, want: []string{unconfirmed}},
+		{path: "/add", answer: lost, list: none, want: []string{unconfirmed}},
+		{path: "/add", answer: lost, list: down, want: []string{unknown}},
+		{path: "/add", answer: "name_in_use", list: den, location: "/?added=den"},
+		{path: "/add", answer: "name_in_use", list: other, want: []string{inUse}},
+		{path: "/add", answer: "name_in_use", list: down, want: []string{inUse}},
+		{path: "/add", answer: "busy", list: den, want: []string{busy}},
+		{path: "/printers/den/remove", answer: "no_such_printer", list: down, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: lost, list: none, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: lost, list: den, want: []string{unconfirmed, "1 job will be lost."}},
+		{path: "/printers/den/remove", answer: lost, list: down, want: []string{unknown}, not: []string{"will be lost", "No job"}},
+		{path: "/printers/den/remove", answer: "busy", list: none, location: "/?removed=den"},
+		{path: "/printers/den/remove", answer: "busy", list: other, want: []string{busy, "No job is waiting."}},
+		{path: "/printers/den/remove", answer: "busy", list: down, want: []string{busy}, not: []string{"will be lost", "No job"}},
+	} {
+		f.agent.reply = func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && tc.list != down:
+				fmt.Fprint(w, tc.list)
+			case r.Method == http.MethodGet || tc.answer == lost:
+				answer(500, "{}")(w, r)
+			default:
+				answer(409, fmt.Sprintf(`{"error":%q}`, tc.answer))(w, r)
+			}
+		}
+		res := f.do("POST", tc.path, url.Values{"name": {"den"}, "address": {"192.0.2.9"}}, origin, c)
+		page := body(res)
+		if tc.location != "" {
+			if res.StatusCode != 303 || res.Header.Get("Location") != tc.location {
+				t.Errorf("%s, %q, %q: %d %s", tc.path, tc.answer, tc.list, res.StatusCode, page)
+			}
+			continue
+		}
+		if tc.path == "/add" {
+			tc.want = append(tc.want, `value="den"`, `value="192.0.2.9"`)
+		} else {
+			tc.want = append(tc.want, "Remove den?</h1>", `action="/printers/den/remove"`, "Devices that use it can't print until", `<button class="danger">Remove</button>`, `<a class="button quiet" href="/">Cancel</a>`)
+		}
+		for _, text := range tc.want {
+			if res.StatusCode < 400 || !strings.Contains(page, text) {
+				t.Errorf("%s, %q, %q: %d, the page lacks %q", tc.path, tc.answer, tc.list, res.StatusCode, text)
+			}
+		}
+		for _, text := range append(tc.not, "Not removed") {
+			if strings.Contains(page, text) {
+				t.Errorf("%s, %q, %q: the page has %q", tc.path, tc.answer, tc.list, text)
+			}
+		}
+	}
+}
+
+func TestAChangeIsFinishedWhateverTheBrowserDoes(t *testing.T) {
+	f := setup(t)
+	c := f.session()
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	for path, want := range map[string]string{"/add": `POST /v1/printers {"address":"192.0.2.9","name":"den"}`, "/printers/office/remove": "DELETE /v1/printers/office "} {
+		r := httptest.NewRequest("POST", origin+path, strings.NewReader("name=den&address=192.0.2.9")).WithContext(gone)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		r.AddCookie(c)
+		f.agent.calls = nil
+		f.handler.ServeHTTP(httptest.NewRecorder(), r)
+		if fmt.Sprint(f.agent.calls) != fmt.Sprint([]string{want}) {
+			t.Errorf("%s: the agent was asked %q", path, f.agent.calls)
 		}
 	}
 }
