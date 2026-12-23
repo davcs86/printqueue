@@ -12,14 +12,16 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 0.9375rem/1.5 ui-sans-serif, system-ui, sans-serif; }
-header, main { max-width: 42rem; margin: 0 auto; padding: 1rem; }
-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); padding: 1rem max(1rem, 50% - 20rem); }
+header form { text-align: right; }
+header form .meta { overflow-wrap: anywhere; }
+main { max-width: 42rem; margin: 0 auto; padding: 1rem; }
 h1 { font-size: 1.875rem; line-height: 1.2; margin: 0.5rem 0; }
 h2 { font-size: 1.125rem; margin: 0; }
 h3 { font-size: 0.9375rem; margin: 1rem 0 0.25rem; }
 a { color: inherit; }
 .link { display: inline-flex; align-items: center; min-height: 2.75rem; }
-.brand { font-weight: 600; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .card { border: 1px solid var(--border); border-radius: 1rem; background: var(--card); padding: 1rem; margin: 1rem 0; }
 .meta { color: var(--muted); font-size: 0.875rem; }
@@ -52,5 +54,12 @@ button, .button { display: inline-flex; align-items: center; min-height: 3rem; p
 .quiet { background: none; color: inherit; border-color: var(--border); }
 button.danger { background: var(--card); border: 1.5px solid var(--danger); color: var(--danger); }
 a.danger { color: var(--danger); display: inline-flex; align-items: center; min-height: 2.75rem; }
-.actions { display: flex; align-items: center; gap: 1.25rem; margin: 0.75rem 0 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; margin: 0.75rem 0 0; }
 :focus-visible { outline: 3px solid var(--input); outline-offset: 2px; }
+@media (min-width: 80rem) {
+  header { padding-inline: calc(50% - 28.75rem); }
+  main { max-width: 59.5rem; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1.5rem; margin: 1rem 0; }
+  .cards .card { margin: 0; }
+  form.card { max-width: 28rem; }
+}

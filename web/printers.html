@@ -5,6 +5,7 @@
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>
 {{else if not .Listing.Printers}}<p class="card">No printers yet. Add one by its address on the home network.</p>{{end}}
 {{$now := .Listing.Time}}{{$server := .Server}}{{$place := .Place}}
+<div class="cards">
 {{range .Listing.Printers}}
 <section class="card" aria-labelledby="p-{{.Name}}">
 <div class="row">
@@ -34,4 +35,5 @@
 <p class="actions"><a class="danger" href="/printers/{{.Name}}/remove" aria-label="Remove {{.Name}}">Remove</a></p>
 </section>
 {{end}}
+</div>
 {{end}}
