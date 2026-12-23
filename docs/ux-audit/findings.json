@@ -1,0 +1,1110 @@
+{
+ "repo": "printqueue",
+ "title": "printqueue: UX/UI audit",
+ "views": [
+  {
+   "id": "printers",
+   "title": "Printers",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "State, warning, supplies and queue of every printer are on one page, in plain words, with no script.",
+   "verdict": "Complete, but the setup data comes before the queue and the page restarts itself."
+  },
+  {
+   "id": "printers-history",
+   "title": "Printers, the last jobs open",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The finished jobs are out of the way until they are asked for.",
+   "verdict": "It closes again within ten seconds."
+  },
+  {
+   "id": "printers-empty",
+   "title": "Printers, none yet",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "One sentence says what to do and the button for it is beside it.",
+   "verdict": "The right words; like the full list it restarts itself and cannot be stopped."
+  },
+  {
+   "id": "printers-down",
+   "title": "Printers, the print server is down",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The page keeps its frame, says what is wrong in plain words and tries again by itself.",
+   "verdict": "Clear, but it tells the refresh twice and offers an Add that cannot work."
+  },
+  {
+   "id": "printers-after-add",
+   "title": "Printers, right after a printer was added (the bench does not add the new one to the list)",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The person is back at the list, and a reload does not send the form again.",
+   "verdict": "Nothing says that it worked."
+  },
+  {
+   "id": "printers-after-remove",
+   "title": "Printers, right after a printer was removed (the bench keeps it in the list)",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The person is back at the list, and a reload does not send the form again.",
+   "verdict": "Nothing says that it worked."
+  },
+  {
+   "id": "add",
+   "title": "Add a printer",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "Two fields, each with a hint that says what to enter and why.",
+   "verdict": "Two clear fields; the waiting time is told after the button."
+  },
+  {
+   "id": "add-err-blank",
+   "title": "Add a printer, sent blank",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "Focus goes to the first empty field.",
+   "verdict": "The browser's own bubble covers the hint and leaves after a few seconds."
+  },
+  {
+   "id": "add-bad-name",
+   "title": "Add a printer, the name refused",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "Both values are kept and the message states the whole rule.",
+   "verdict": "The message is not at the field."
+  },
+  {
+   "id": "add-bad-address",
+   "title": "Add a printer, the address refused",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "Both values are kept and the message gives an example.",
+   "verdict": "The message is not at the field."
+  },
+  {
+   "id": "add-name-in-use",
+   "title": "Add a printer, the name is taken",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The message offers both ways out.",
+   "verdict": "The message is not at the field."
+  },
+  {
+   "id": "add-not-driverless",
+   "title": "Add a printer, nothing answered",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It lists the three things to check, in the order to check them.",
+   "verdict": "The best sentence of the app, above the form and not at the field."
+  },
+  {
+   "id": "add-busy",
+   "title": "Add a printer, another change is running",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It says when to try again and keeps the values.",
+   "verdict": "The right answer; nothing before it warned against a second press."
+  },
+  {
+   "id": "add-failed",
+   "title": "Add a printer, the print server failed",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The values are kept, so trying again is one press.",
+   "verdict": "It sends the person to a log they may not have."
+  },
+  {
+   "id": "add-unknown",
+   "title": "Add a printer, the outcome is unknown",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It is honest that the change may have happened and says to look first.",
+   "verdict": "It says to look at the list, and the only way there is called Cancel."
+  },
+  {
+   "id": "add-session-over",
+   "title": "Add a printer, the session had ended",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It says that nothing was changed.",
+   "verdict": "The typed values and the way back to the form are lost."
+  },
+  {
+   "id": "remove-waiting",
+   "title": "Remove a printer with jobs waiting",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The loss comes first, with its number, then what it means for devices.",
+   "verdict": "A clear question; the buttons are not the platform's, and the job that prints counts as waiting."
+  },
+  {
+   "id": "remove-idle",
+   "title": "Remove a printer with nothing waiting",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It says that no job is lost.",
+   "verdict": "A clear question, with buttons unlike those of the other apps."
+  },
+  {
+   "id": "remove-failed",
+   "title": "Remove a printer, another change is running",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It says when to try again.",
+   "verdict": "The page does not name the printer and has no way to try again."
+  },
+  {
+   "id": "remove-err-failed",
+   "title": "Remove a printer, the print server failed",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It is clear that nothing was removed.",
+   "verdict": "It says \"Try again\" and offers no button for it."
+  },
+  {
+   "id": "remove-err-gone",
+   "title": "Remove a printer, someone else already did",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It explains why there is nothing left to do.",
+   "verdict": "The heading says the opposite of what happened."
+  },
+  {
+   "id": "remove-err-unknown",
+   "title": "Remove a printer, the outcome is unknown",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It asks the person to look at the list before trying again.",
+   "verdict": "The heading claims to know what the text says is unknown."
+  },
+  {
+   "id": "remove-err-session-over",
+   "title": "Remove a printer, the session had ended",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It says that nothing was changed.",
+   "verdict": "After signing in the person starts from the list."
+  },
+  {
+   "id": "remove-down",
+   "title": "Remove a printer, the print server is down",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It stops before the question and says that nothing was changed.",
+   "verdict": "Clear, but the header has lost the person who is signed in."
+  },
+  {
+   "id": "remove-unknown",
+   "title": "Remove a printer that is gone",
+   "route": "/printers/[name]/remove",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It names the problem and links to the list.",
+   "verdict": "Clear, but the header has lost the person who is signed in."
+  },
+  {
+   "id": "refused-err-origin",
+   "title": "A form sent from another site (origin changed in the test)",
+   "route": "/add",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The request is refused before anything happens.",
+   "verdict": "Enough for a page that people will not normally see; the header has lost the person who is signed in."
+  },
+  {
+   "id": "signed-out",
+   "title": "Signed out",
+   "route": "/signed-out",
+   "who": "signed out",
+   "kit": false,
+   "works": "One heading and one button.",
+   "verdict": "It says less than it should, and a second tab can undo it within ten seconds."
+  },
+  {
+   "id": "not-allowed",
+   "title": "Not allowed: a person outside the group",
+   "route": "/auth/callback",
+   "who": "person outside the group",
+   "kit": false,
+   "works": "It names the group that is needed.",
+   "verdict": "Its button leads back to the same page."
+  },
+  {
+   "id": "sign-in-refused",
+   "title": "Sign-in refused by the sign-in server",
+   "route": "/auth/callback",
+   "who": "signed out",
+   "kit": false,
+   "works": "It says who refused and who the page is for.",
+   "verdict": "Its button can lead straight back to the same page."
+  },
+  {
+   "id": "sign-in-failed",
+   "title": "Sign-in failed",
+   "route": "/auth/callback",
+   "who": "signed out",
+   "kit": false,
+   "works": "Short, with the button that starts again.",
+   "verdict": "Clear; what is wrong here is what every page shares: the header link, the button height and the width."
+  },
+  {
+   "id": "sign-in-expired",
+   "title": "Sign-in expired",
+   "route": "/auth/callback",
+   "who": "signed out",
+   "kit": false,
+   "works": "Short, with the button that starts again.",
+   "verdict": "Clear; what is wrong here is what every page shares: the header link, the button height and the width."
+  },
+  {
+   "id": "not-found",
+   "title": "No such page",
+   "route": "/no-such-page",
+   "who": "member of the group",
+   "kit": false,
+   "works": "It keeps the app's look and links to the list.",
+   "verdict": "It no longer shows who is signed in."
+  },
+  {
+   "id": "printers-long-name",
+   "title": "Printers, a person with a long user name",
+   "route": "/",
+   "who": "member of the group",
+   "kit": false,
+   "works": "The whole name is shown and nothing is cut.",
+   "verdict": "The name breaks the header into two uneven lines."
+  }
+ ],
+ "findings": [
+  {
+   "id": "PQ-01",
+   "severity": "major",
+   "category": "usability",
+   "owner": "tenant",
+   "title": "The page restarts every ten seconds under the person's hands",
+   "evidence": "With the last jobs of \"office\" open, its address selected and focus on a Remove link, the page was read again 12 seconds later: the list was closed, the selection empty and focus back at the top of the document. Only the scroll position stays. axe reports meta-refresh (critical). There is no way to stop it, and the line that announces it is the last thing on the page, after eight tab stops.",
+   "why": "Six finished jobs cannot be read in peace, and a person who uses a keyboard or a screen reader starts again from the top every ten seconds. WCAG 2.2.2 asks for a way to stop what updates by itself.",
+   "fix": "Keep the refresh in every state and add a link that stops it. The refresh line moves from the end of the page to under the title, so that the link is reached in time; the link is 44 px high. The finished jobs become a link, \"Last 6 jobs\", to `/?jobs=office#p-office`, which shows that list open with \"Hide\" and stays open through a refresh. This table is the rule for the whole page, for PQ-03 and PQ-20 too:\n\n  | State | Address | Above the cards | Refresh line | Refresh goes to | What leaves, and when |\n  |---|---|---|---|---|---|\n  | Jobs running | `/` | nothing | Refreshes every 10 seconds. Stop refreshing | `/` | nothing |\n  | Idle | `/` | nothing | the same | `/` | nothing; a new job appears within 10 seconds |\n  | Print server down | any | \"Can't reach the print server.\", no Add button | the same | the same address, with `added` or `removed` | the error, at the first refresh that gets an answer; a message waiting behind it then shows for one refresh |\n  | Just added | `/?added=office-2` | \"office-2 is added.\", only if the list has it | the same | `/` | the message, at the next refresh |\n  | Just removed | `/?removed=photo` | \"photo is removed.\", only if the list no longer has it | the same | `/` | the message, at the next refresh |\n  | Refresh stopped | the current address with `refresh=off` | what was there | Not refreshing. Start refreshing | nowhere | nothing until the person presses Start, which goes to where the refresh would |\n\n  `jobs=office` can be added to any of these addresses, and the refresh, Stop and Start keep it. Stop also keeps `added` or `removed`, so a message stays while the page stands still. The refresh and Start drop them, but only once a list has been read: an add that worked just before the server went down is still told when it is back. The links that show and hide the last jobs keep `refresh=off`, `added` and `removed`. The address the refresh goes to has no `#p-office`, which would move the page every ten seconds. If the list cannot be read, only the error shows, with the refresh line. Stopping lasts until the person leaves the list. Tried in Chromium on the real page, rewritten on its way to the browser: the open list and the scroll position survive a refresh, a stopped page stays as it is with its focus, and the message leaves after ten seconds.",
+   "code": "app.go (printers, view); web/layout.html (refresh); web/printers.html (details, last line)",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all",
+    "printers-empty": "all",
+    "printers-down": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-02",
+   "severity": "major",
+   "category": "hierarchy",
+   "owner": "tenant",
+   "title": "The queue and the broken printer are below setup data",
+   "evidence": "On a phone the first card opens with the address to add on a device, the printer's IP address and four ink levels of two lines each. Its queue starts at 597 px. The second printer is stopped, out of paper with its cover open, and that starts at 963 px, below the first screen. At 1280 px the queue starts at 575 px.",
+   "why": "People open this page to see whether their job prints and why not. The address is needed once per device.",
+   "fix": "In a card: name and state, the reasons, the queue, then the supplies with name and number on one line each, and the two addresses last. Printers that are stopped or report an error come first, the rest after them, each group by name. A card then moves only when its printer changes group, not at every refresh.",
+   "code": "web/printers.html; app.go (printers: order)",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-03",
+   "severity": "minor",
+   "category": "state",
+   "owner": "tenant",
+   "title": "Nothing says that a printer was added or removed",
+   "evidence": "Both forms answer with a redirect to the list and no message. The only sign is that a card has appeared or gone. The bench keeps its three printers, so the pictures show no change at all.",
+   "why": "Adding can take two minutes and removing cannot be undone, and the person has to find the result in the list. PATTERNS P1: without JavaScript the redirect leads to a page with the message.",
+   "fix": "Redirect to `/?added=office-2` or `/?removed=photo`. The list opens with a line in a bordered box, role=\"status\": \"office-2 is added.\" or \"photo is removed.\" When it shows and when it leaves is in the table of PQ-01. The name in the address is checked with validName.",
+   "code": "app.go (add, remove, printers); web/printers.html",
+   "where": {
+    "printers-after-add": "all",
+    "printers-after-remove": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-04",
+   "severity": "major",
+   "category": "usability",
+   "owner": "tenant",
+   "title": "A person outside the group is sent round in a circle",
+   "evidence": "\"Not allowed\" has one button, \"Printers\". It opens the list, which has no session, which starts a sign-in, which the sign-in server answers with the account it already knows: the same page again. The sign-in server can also refuse by itself (error=access_denied). Then the page is \"Not signed in\" with the button \"Sign in\", which ends the same way while the sign-in server remembers the person.",
+   "why": "Someone who is signed in with the wrong account, on a shared tablet for example, cannot get out from here. Neither page says whom to ask, and the first does not say which account it judged.",
+   "fix": "\"Not allowed\": \"You are signed in as morgan. Only members of the group printqueue can use this page. Ask the person who runs it to add you.\" \"Not signed in\", where no name reaches the app: \"The sign-in server did not let this account in. Only members of the group printqueue can use this page. Ask the person who runs it to add you.\" Both get the button \"Sign in as someone else\", to `/auth/sign-in?other=1`, which adds prompt=login. The platform's other apps send it when they link accounts, but nobody has checked that the sign-in server then accepts another person. If it only asks for the same password, the button opens the sign-in server's own page (OIDC_ISSUER), to sign out there.",
+   "code": "signin.go (callback: \"Not allowed\" and error; signIn); web/message.html",
+   "where": {
+    "not-allowed": "all",
+    "sign-in-refused": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-05",
+   "severity": "minor",
+   "category": "accessibility",
+   "owner": "tenant",
+   "title": "A refused field is not marked",
+   "evidence": "\"A printer with that name exists\" stands above the form. The Name field looks as before: no aria-invalid and no red border. Its aria-describedby names only the hint, not the error, and focus is at the top of the page. The same holds for a refused address.",
+   "why": "The person has to work out which field is meant, and a screen reader does not say it at the field. DESIGN 4.3 fixes how a refused field looks.",
+   "fix": "explain() also returns the field. The message goes under that field in 12.5 px semibold --danger. The field gets aria-invalid, a --danger border, aria-describedby with the ids of the error and of the hint, and autofocus, which needs no script. Busy, failed and unknown stay above the form.",
+   "code": "app.go (explain, add); web/add.html; web/style.css",
+   "where": {
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-06",
+   "severity": "minor",
+   "category": "state",
+   "owner": "tenant",
+   "title": "Blank and malformed fields get the browser's own bubble",
+   "evidence": "Sent blank, the form shows \"Please fill out this field.\" in the browser's style and language, over the hint of the field, and only for the first of the two. For \"Office 2\" the bubble says \"Please match the requested format.\" and not which format.",
+   "why": "The bubble hides the rule it is about and leaves by itself. The app already has a better sentence for each case and never gets to show it.",
+   "fix": "novalidate on the form, and a check of both fields in add() before the agent is called: validName, and an IPv4 address with net/netip. A blank or malformed field gets the sentence that explain() has for it, both at once, shown as in PQ-05. Without the check in add() a blank form would wait for the agent and, with the print server down, be told that the change may have been made.",
+   "code": "web/add.html (required, pattern); app.go (add)",
+   "where": {
+    "add-err-blank": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-07",
+   "severity": "minor",
+   "category": "state",
+   "owner": "tenant",
+   "title": "A session that ends takes the typed values and the page with it",
+   "evidence": "Send the add form after the session has ended: the page is headed \"Signed out\", with \"Nothing was changed.\" Signing in from there opens the list, not the form, and the name and address are gone. An address like `/printers/office/remove` opened while signed out also ends at the list.",
+   "why": "A session lasts 8 hours, so this happens to a page left open. \"Signed out\" sounds like something the person did.",
+   "fix": "\"Your session ended, sign in again. Nothing was changed.\" The Sign in button carries the way back in its own address, `/auth/sign-in?to=…`, with the page to return to: `/`, `/add?name=office-2&address=192.168.1.30` or `/printers/office/remove`. signIn() checks it against these three and puts it in the sign-in cookie that it seals already, callback() redirects there, and GET `/add` fills its fields from the query. The redirect of a signed out GET passes the same `to`, but none for `/`, where scripts/smoke.sh expects the plain address; any other address, such as `/?jobs=office`, returns to `/`. app_test.go:257 changes for `/add` and `/printers/office/remove`.",
+   "code": "app.go (signedIn, GET /add); signin.go (signIn, callback); session.go (login)",
+   "where": {
+    "add-session-over": "all",
+    "remove-err-session-over": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-08",
+   "severity": "minor",
+   "category": "content",
+   "owner": "tenant",
+   "title": "A change that is done, or that nobody can judge, is shown as refused",
+   "evidence": "When someone else has removed the printer, the page says \"Not removed\" and \"That printer is already gone.\" When the print server did not answer, it says \"Not removed\" and \"It may or may not have made the change: look at the list before trying again.\" The add form gives the same advice, but its filled button is Add, and the only way to the list is called Cancel.",
+   "why": "The heading is what people read. In the first case what they wanted has happened, in the others nobody knows, and the way to find out is not offered.",
+   "fix": "Already gone: redirect to `/?removed=office`, the message of PQ-03. No answer: the app reads the list again and lets it decide. The printer is gone (or, for an add, is there with the typed address): it worked, so the message of PQ-03. It is still there (or not there yet): the form or the confirm page with \"The print server did not confirm it. Try again.\" The list cannot be read either: \"It may or may not have made the change\", with the link \"Look at the list\" after it, 44 px high. The add form keeps its values, and \"Not removed\" is no longer said.",
+   "code": "app.go (remove, add, explain); web/add.html; web/remove.html",
+   "where": {
+    "remove-err-gone": "all",
+    "remove-err-unknown": "all",
+    "add-unknown": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-09",
+   "severity": "minor",
+   "category": "usability",
+   "owner": "tenant",
+   "title": "A refused removal says \"Try again\" without a way to do it",
+   "evidence": "\"Not removed. Another change is running. Try again in a minute.\" does not name the printer, and its only button is Printers. To try again the person finds the printer, presses Remove and confirms again. The add form in the same case keeps everything.",
+   "why": "Four steps for one retry, on a page that does not say what it is about.",
+   "fix": "Answer with the confirm page itself, \"Remove office?\", with the reason in an alert above the question. Remove and Cancel stay where they are. remove() reads the list again for the number of jobs, and what that read shows decides as in PQ-08: a printer that is not in it is gone. If the list cannot be read, the page shows the name and the sentence about devices, and no line about jobs.",
+   "code": "app.go (remove); web/remove.html",
+   "where": {
+    "remove-failed": "all",
+    "remove-err-failed": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-10",
+   "severity": "minor",
+   "category": "consistency",
+   "owner": "tenant",
+   "title": "Message pages drop the person and the Sign out button",
+   "evidence": "After signing in, \"No such page\", \"No such printer\" and \"Not removed\" show a header with only \"Print queue\", 56 px high instead of 77, as if nobody was signed in.",
+   "why": "It reads as having been signed out, next to an action that has just failed.",
+   "fix": "message() reads the session, when there is a valid one, and passes the user on. `/signed-out` with a valid session goes to `/`, so that Back after signing in again does not show a name above \"Signed out\". The header then has the button, and with it its height.",
+   "code": "app.go (message, routes)",
+   "where": {
+    "remove-failed": "all",
+    "remove-err-failed": "all",
+    "remove-err-gone": "all",
+    "remove-err-unknown": "all",
+    "remove-down": "all",
+    "remove-unknown": "all",
+    "refused-err-origin": "all",
+    "not-found": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-11",
+   "severity": "minor",
+   "category": "layout",
+   "owner": "tenant",
+   "title": "On wide screens everything stays in one 640 px column",
+   "evidence": "Cards, forms and messages are 640 px wide at 768, 1280 and 1920 px. Three printers are 1696 px tall at 1280 px, with 320 px empty on each side, and the stopped one starts at 918 px, below the first screen. The fields of the add form are 606 px wide for 32 and 15 characters. The line under the header ends 48 px short of each edge at 768 px and 304 px at 1280 px.",
+   "why": "Half of the window is empty while the printer that needs a hand is out of sight. DESIGN 2.1: a centred 920 px block with two columns of 448 px.",
+   "fix": "From 80rem main and the header's content are 57.5rem wide, the cards a grid of two columns with a gap of 1.5rem and align-items: start, and the forms 28rem. The header's line runs across the window at every width: no max-width, and the side padding max(1rem, 50% - 20rem) below 80rem and 50% - 28.75rem from there. Tried in the browser: the list is 1321 px tall and the second printer starts beside the first. The third still starts under the taller of the two, so three printers need some scrolling.",
+   "code": "web/style.css (header, main, .card); web/printers.html (one element around the cards)",
+   "where": {
+    "printers": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "printers-history": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "printers-empty": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "printers-down": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "printers-after-add": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "printers-after-remove": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "add": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-err-blank": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "add-bad-name": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-bad-address": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-name-in-use": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-not-driverless": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-busy": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-failed": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-unknown": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "add-session-over": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "remove-waiting": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "remove-idle": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "remove-failed": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "remove-err-failed": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "remove-err-gone": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "remove-err-unknown": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "remove-err-session-over": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "remove-down": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "remove-unknown": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "refused-err-origin": [
+     "tablet-768-light",
+     "desktop-1280-light"
+    ],
+    "signed-out": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "not-allowed": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "sign-in-refused": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "sign-in-failed": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "sign-in-expired": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ],
+    "not-found": [
+     "tablet-768-light",
+     "desktop-1280-light",
+     "desktop-1280-dark",
+     "desktop-1920-light"
+    ]
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-12",
+   "severity": "minor",
+   "category": "visual",
+   "owner": "tenant",
+   "title": "A warning and an error look the same",
+   "evidence": "\"toner low\" on a printer that prints and \"out of paper, cover open: Load A4 paper in tray 2\" on one that stopped have the same red bar and the same text; only the pill beside the name differs. Two reasons and the printer's message run on in one line. The reasons arrive with their weight (-warning, -error) and words() cuts it off. Read in the code: a stopped printer with a message and no reason shows neither, because the message is printed inside the reasons.",
+   "why": "The reason that needs a hand does not stand out from the one that can wait.",
+   "fix": "Each reason on its own line, errors first, and the message after them, when there is a reason or the printer is stopped. An error keeps the red bar, in semibold. A reason that ends in -warning or -report has a bar in --input, which is 3.2:1 on the card in light and 3.7:1 in dark. A reason with no ending, such as offline, counts as an error, except connecting-to-device, which a printer may report for a moment as a job starts and which must not move its card (PQ-02): it has the --input bar and says \"Connecting\", not \"Not answering\". Reasons and states start with a capital.",
+   "code": "app.go (words); web/printers.html (.Warnings, .Message); web/style.css (.warning, .state)",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-13",
+   "severity": "minor",
+   "category": "content",
+   "owner": "tenant",
+   "title": "The address to type on a device breaks in the middle of a word",
+   "evidence": "At 390 px every address breaks inside the printer's name: \"ipp://print.tailnet.example/printers/o\" and \"ffice\", or \"printers/p\" and \"hoto\". At 360 px it breaks inside \"printers\".",
+   "why": "This value is read from the phone and typed on another device. A break inside a word invites a wrong copy.",
+   "fix": "A `<wbr>` before \"/printers/\" and one after it, so that the lines break at the slashes. It is not copied with the text. Tried in the browser at 360 and 390 px.",
+   "code": "web/printers.html (code)",
+   "where": {
+    "printers": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "printers-history": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "printers-after-add": [
+     "phone-390-light",
+     "phone-390-dark"
+    ],
+    "printers-after-remove": [
+     "phone-390-light",
+     "phone-390-dark"
+    ],
+    "printers-long-name": [
+     "phone-390-light",
+     "phone-360-light"
+    ]
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-14",
+   "severity": "minor",
+   "category": "consistency",
+   "owner": "tenant",
+   "title": "Buttons differ from those of the other apps",
+   "evidence": "Buttons are 44 px high on every page, where the platform's are 48. Remove is a solid red button on the confirm page, where the design system has a card fill with a 1.5 px red border and red text. Cancel is an underlined word and not an outline button.",
+   "why": "The apps sit side by side on one home screen. DESIGN 4.5 and 5 fix these three.",
+   "fix": "min-height: 3rem on button and .button. button.danger with --card fill and a 1.5 px --danger border and text; the Remove links on the cards (a.danger) stay as they are. Cancel gets the classes \"button quiet\", and the rule button.quiet becomes .quiet.",
+   "code": "web/style.css (button, button.quiet, button.danger); web/add.html; web/remove.html",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-empty": "all",
+    "printers-down": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "add": "all",
+    "add-err-blank": "all",
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all",
+    "add-busy": "all",
+    "add-failed": "all",
+    "add-unknown": "all",
+    "add-session-over": "all",
+    "remove-waiting": "all",
+    "remove-idle": "all",
+    "remove-failed": "all",
+    "remove-err-failed": "all",
+    "remove-err-gone": "all",
+    "remove-err-unknown": "all",
+    "remove-err-session-over": "all",
+    "remove-down": "all",
+    "remove-unknown": "all",
+    "refused-err-origin": "all",
+    "signed-out": "all",
+    "not-allowed": "all",
+    "sign-in-refused": "all",
+    "sign-in-failed": "all",
+    "sign-in-expired": "all",
+    "not-found": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-15",
+   "severity": "minor",
+   "category": "state",
+   "owner": "tenant",
+   "title": "Nothing keeps people from pressing Add twice while it works",
+   "evidence": "\"The print server asks the printer what it can do. That can take two minutes on slow Wi-Fi.\" is the last line of the form, in muted text below Add. The server waits up to 160 seconds, and without script the page does not change meanwhile. Read in the code: the call to the agent uses the request's context, so a second press or a closed tab cancels the first call, while the agent may go on. The second press can then answer \"Another change is running\", or \"A printer with that name exists. Remove it first\" about the printer that was just added. The agent's source is not in this repository, so what it does is inferred.",
+   "why": "Someone who presses Add before reading on sees a page that does nothing, presses again, and may be told to remove what they have just added.",
+   "fix": "The sentence moves between the fields and the button: \"Adding can take two minutes. Press Add once and keep this page open.\" The two calls that change something use context.WithoutCancel, so the first one is finished whatever the browser does. On name_in_use, as on no answer (PQ-08), add() reads the list: if that name has the typed address, the answer is `/?added=office-2`, the message of PQ-03.",
+   "code": "web/add.html; app.go:133 (add, remove)",
+   "where": {
+    "add": "all",
+    "add-err-blank": "all",
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all",
+    "add-busy": "all",
+    "add-failed": "all",
+    "add-unknown": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-16",
+   "severity": "polish",
+   "category": "visual",
+   "owner": "tenant",
+   "title": "Hints sit nearer to the next field than to their own",
+   "evidence": "The label touches its field (0 px), the hint is 14 px below its field, and the next label is 14 px below the hint.",
+   "why": "Space should say what belongs together.",
+   "fix": "6 px between label, field and hint, 20 px between the two fields.",
+   "code": "web/style.css (label, .meta)",
+   "where": {
+    "add": "all",
+    "add-err-blank": "all",
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all",
+    "add-busy": "all",
+    "add-failed": "all",
+    "add-unknown": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-17",
+   "severity": "polish",
+   "category": "visual",
+   "owner": "tenant",
+   "title": "Typed text is in another font than the page",
+   "evidence": "The page uses the system font, the two fields compute to Arial in Chromium on Linux: input sets a size and no family.",
+   "why": "It shows in every browser whose default for fields is not the system font.",
+   "fix": "font: inherit; font-size: 1rem on input.",
+   "code": "web/style.css (input)",
+   "where": {
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all",
+    "add-busy": "all",
+    "add-failed": "all",
+    "add-unknown": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-18",
+   "severity": "polish",
+   "category": "content",
+   "owner": "tenant",
+   "title": "The printer's own address is labelled \"Printer\"",
+   "evidence": "The card says \"Printer 192.168.1.20\". The add form calls the same value \"Address on the home network\". The model, which the print agent sends, is not shown.",
+   "why": "Two addresses stand on one card and the second label does not say which it is.",
+   "fix": "Use the form's label. Show the model beside it when there is one: \"HP OfficeJet Pro 9010 series · 192.168.1.20\".",
+   "code": "web/printers.html",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-19",
+   "severity": "polish",
+   "category": "content",
+   "owner": "tenant",
+   "title": "The job that prints is counted as waiting",
+   "evidence": "\"3 jobs waiting\" heads one job that is \"printing\" and two that are \"waiting\". The confirm page repeats \"3 waiting jobs will be lost.\"",
+   "why": "The heading and the first row disagree.",
+   "fix": "\"1 printing, 2 waiting\", and \"3 jobs will be lost.\"",
+   "code": "web/printers.html (h3); web/remove.html",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all",
+    "remove-waiting": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-20",
+   "severity": "polish",
+   "category": "redundancy",
+   "owner": "tenant",
+   "title": "The refresh is announced twice when the print server is down",
+   "evidence": "\"This page tries again every 10 seconds.\" is followed by \"Refreshes every 10 seconds.\" Add a printer stays the filled button, although the form would be refused.",
+   "why": "Two sentences for one fact, and the strongest control on the page is the one that cannot work.",
+   "fix": "The error is only \"Can't reach the print server.\" The refresh line of PQ-01 says the rest, as in every state. No Add button while the error stands.",
+   "code": "app.go (printers); web/printers.html",
+   "where": {
+    "printers-down": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-21",
+   "severity": "polish",
+   "category": "accessibility",
+   "owner": "tenant",
+   "title": "The link in the header is 23 px high",
+   "evidence": "\"Print queue\" is a link of 83 by 23 px on every page. Every other control is 44 px or more.",
+   "why": "On message pages it is the way home that people know from other apps. DESIGN 5 asks for 44 px.",
+   "fix": "display: inline-flex; align-items: center; min-height: 2.75rem on .brand.",
+   "code": "web/style.css (.brand)",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-empty": "all",
+    "printers-down": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "add": "all",
+    "add-err-blank": "all",
+    "add-bad-name": "all",
+    "add-bad-address": "all",
+    "add-name-in-use": "all",
+    "add-not-driverless": "all",
+    "add-busy": "all",
+    "add-failed": "all",
+    "add-unknown": "all",
+    "add-session-over": "all",
+    "remove-waiting": "all",
+    "remove-idle": "all",
+    "remove-failed": "all",
+    "remove-err-failed": "all",
+    "remove-err-gone": "all",
+    "remove-err-unknown": "all",
+    "remove-err-session-over": "all",
+    "remove-down": "all",
+    "remove-unknown": "all",
+    "refused-err-origin": "all",
+    "signed-out": "all",
+    "not-allowed": "all",
+    "sign-in-refused": "all",
+    "sign-in-failed": "all",
+    "sign-in-expired": "all",
+    "not-found": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-22",
+   "severity": "minor",
+   "category": "layout",
+   "owner": "tenant",
+   "title": "A long user name breaks the header on a phone",
+   "evidence": "With \"alexandra.montgomery\" the name and Sign out do not fit beside \"Print queue\" at 360 or 390 px. The name goes above the button and both start at the left of their block: at 390 px the button ends 157 px short of the edge that Add a printer ends at. The header grows from 77 to 100 px, and at 360 px \"Print queue\" breaks into two lines.",
+   "why": "The header is on every page, and for this person it looks like a fault. DESIGN 9.8: names wrap and are never cut, so an ellipsis is no way out.",
+   "fix": "white-space: nowrap on .brand, text-align: right on the header's form and overflow-wrap: anywhere on the name. The name still stands above the button, at the right edge. No fixed height on the header. Tried in the browser at 320, 360 and 390 px.",
+   "code": "web/style.css (header, .brand)",
+   "where": {
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-23",
+   "severity": "major",
+   "category": "state",
+   "owner": "tenant",
+   "title": "Signing out can undo itself, and the page does not say what it leaves behind",
+   "evidence": "Tried with two tabs: 10 seconds after Sign out in one, the other had signed the person in again with nobody pressing anything, and the first tab opened the list as well. `/sign-out` clears the session cookie that all tabs share; the refresh of the second tab finds no session, is sent to the sign-in server, which still knows the person, and comes back signed in. By the code, Back from \"Signed out\" takes the same way. The page shows only a heading and \"Sign in\", and whoever presses it next can come back as the person who has just left, without a password.",
+   "why": "On a shared computer the person believes they are signed out and are not.",
+   "fix": "`/sign-out` also sets a marker cookie that lasts a year: a tab on a sleeping tablet may refresh much later. signedIn() answers a GET that has no session but has the marker with `/signed-out`, where nothing refreshes; callback() clears the marker, where it sets the new session, so that starting to sign in and going back does not remove it. The cost is that the next visit opens \"Signed out\", one press from the list, and an address opened then is passed on to that page's Sign in button (`to`, PQ-07). Without cookies `/` still goes to `/auth/sign-in`, as scripts/smoke.sh expects. The page says \"You are signed out of Print queue. The sign-in server may still know you on this device.\" and has, beside Sign in, the button \"Sign in as someone else\" of PQ-04.",
+   "code": "app.go:50-56 (/signed-out, /sign-out), app.go:102 (signedIn); signin.go (signIn); web/message.html",
+   "where": {
+    "signed-out": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-24",
+   "severity": "polish",
+   "category": "content",
+   "owner": "tenant",
+   "title": "Low ink is called low toner",
+   "evidence": "words() turns the general reasons marker-supply-low and marker-supply-empty into \"toner low\" and \"out of toner\", for ink printers too. The pictures show how that reads: \"toner low\" above \"Black ink 12%\". There the bench sent the toner reason itself.",
+   "why": "The person looks for toner in a printer that has none.",
+   "fix": "\"ink or toner low\" and \"out of ink or toner\" for these two. The two toner reasons stay.",
+   "code": "app.go (words)",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-25",
+   "severity": "polish",
+   "category": "accessibility",
+   "owner": "tenant",
+   "title": "The Remove links all have the same name",
+   "evidence": "Three links are called \"Remove\", one per card, with no label that names the printer.",
+   "why": "In a screen reader's list of links they cannot be told apart, and the action cannot be undone.",
+   "fix": "aria-label=\"Remove {{.Name}}\" on the link.",
+   "code": "web/printers.html",
+   "where": {
+    "printers": "all",
+    "printers-history": "all",
+    "printers-after-add": "all",
+    "printers-after-remove": "all",
+    "printers-long-name": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-26",
+   "severity": "polish",
+   "category": "usability",
+   "owner": "tenant",
+   "title": "The address field asks for a keypad that may have no dot",
+   "evidence": "The field has inputmode=\"decimal\". On an iPhone that keypad shows the decimal sign of the phone's region, which can be a comma. An IPv4 address needs three dots. Not tried on a device.",
+   "why": "Where the keypad has a comma, the address cannot be typed.",
+   "fix": "Remove the attribute.",
+   "code": "web/add.html (address)",
+   "where": {
+    "add": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-err-blank": [
+     "phone-390-light",
+     "phone-390-dark"
+    ],
+    "add-bad-name": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-bad-address": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-name-in-use": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-not-driverless": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-busy": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-failed": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ],
+    "add-unknown": [
+     "phone-390-light",
+     "phone-390-dark",
+     "phone-360-light"
+    ]
+   },
+   "same_as": [],
+   "status": "open"
+  },
+  {
+   "id": "PQ-27",
+   "severity": "polish",
+   "category": "content",
+   "owner": "tenant",
+   "title": "A failure sends people to a log they may not be able to open",
+   "evidence": "\"The print server could not do it. Try again; its log says why.\" is the answer to a failed add and to a failed removal.",
+   "why": "Members of the group use this page. The log is on the print server.",
+   "fix": "\"The print server could not do it. Try again in a minute.\" It fits both forms.",
+   "code": "app.go (explain: cups_failed, cups_unreachable)",
+   "where": {
+    "add-failed": "all",
+    "remove-err-failed": "all"
+   },
+   "same_as": [],
+   "status": "open"
+  }
+ ]
+}
