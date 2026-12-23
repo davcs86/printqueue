@@ -21,8 +21,12 @@ h2 { font-size: 1.125rem; margin: 0; }
 h3 { font-size: 0.9375rem; margin: 1rem 0 0.25rem; }
 a { color: inherit; }
 .link { display: inline-flex; align-items: center; min-height: 2.75rem; }
+/* 44 px to touch without a taller line of text. */
+p .link { margin-block: -0.6875rem; }
 .brand { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.row h3 { margin: 0; }
+.row .link { min-width: 2.75rem; justify-content: flex-end; }
 .card { border: 1px solid var(--border); border-radius: 1rem; background: var(--card); padding: 1rem; margin: 1rem 0; }
 .meta { color: var(--muted); font-size: 0.875rem; }
 .error, .warning { border-left: 3px solid var(--danger); padding-left: 0.75rem; }
