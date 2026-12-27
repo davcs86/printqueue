@@ -1,17 +1,19 @@
 # printqueue
 
-A small page for a home print server: its printers, their queues, and adding or removing a printer. Server-rendered Go,
-no JavaScript, no database.
+A small page for a home print server: its printers, their queues, adding or removing a printer, and a test page on every
+printer. Server-rendered Go, no JavaScript, no database.
 
 It talks to the print agent of [homelab-proxmox](https://github.com/davcs86/homelab-proxmox)'s print server
 (`docs/runbooks/print-host.md` there), which runs CUPS, and it runs as a tenant of
 [homelab-platform](https://github.com/davcs86/homelab-platform) (`platform-tenant.yml`).
 
-- **Sign-in:** OpenID Connect with PKCE. Members of one group may see everything and add or remove printers; there is no
-  lesser role. The session is an encrypted cookie that lasts 8 hours, so someone taken out of the group keeps the page
-  that long at most.
+- **Sign-in:** OpenID Connect with PKCE. Members of one group may see everything, add or remove printers and print test
+  pages; there is no lesser role. The session is an encrypted cookie that lasts 8 hours, so someone taken out of the group
+  keeps the page that long at most.
 - **Changes** need a form sent from the page itself, and each is logged with who made it.
 - **Printers** must support AirPrint, Mopria or IPP Everywhere. The agent checks; this service only passes on the answer.
+- **Test pages:** one press sends CUPS's own test page to every printer. One that is off prints it once it is on again; a
+  printer whose last test page still waits gets no second one. Needs an agent with `POST /v1/test-pages`.
 
 ## Settings
 

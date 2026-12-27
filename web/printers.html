@@ -1,5 +1,6 @@
 {{define "content"}}
-<div class="row"><h1>Printers</h1>{{if not .Error}}<a class="button" href="/add">Add a printer</a>{{end}}</div>
+<div class="row"><h1>Printers</h1>{{if not .Error}}<div class="actions">{{if .Listing.Printers}}<form method="post" action="/test-pages"><button class="quiet">Print test pages</button></form>
+{{end}}<a class="button" href="/add">Add a printer</a></div>{{end}}</div>
 <p class="meta">{{if .Refresh}}Refreshes every 10 seconds. <a class="link" href="{{.StopOrStart}}">Stop refreshing</a>{{else}}Not refreshing. <a class="link" href="{{.StopOrStart}}">Start refreshing</a>{{end}}</p>
 {{if .Done}}<p class="done" role="status">{{.Done}}</p>{{end}}
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>

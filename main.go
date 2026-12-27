@@ -1,4 +1,5 @@
-// Command printqueue is a small page over a print server's agent: it shows the queues and adds and removes printers.
+// Command printqueue is a small page over a print server's agent: it shows the queues, adds and removes printers and
+// prints test pages.
 package main
 
 import (
