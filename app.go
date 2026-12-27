@@ -72,6 +72,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /add", a.sameOrigin(a.signedIn(a.add)))
 	mux.HandleFunc("GET /printers/{name}/remove", a.signedIn(a.confirmRemove))
 	mux.HandleFunc("POST /printers/{name}/remove", a.sameOrigin(a.signedIn(a.remove)))
+	mux.HandleFunc("POST /test-pages", a.sameOrigin(a.signedIn(a.testPages)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		a.message(w, r, http.StatusNotFound, view{Title: "No such page"})
 	})
@@ -135,7 +136,7 @@ func (a *app) signedIn(next func(http.ResponseWriter, *http.Request, string)) ht
 // place is what the list's address says; the refresh and every link that stays on the list are built from it.
 type place struct {
 	Jobs, Added, Removed string
-	Stopped              bool
+	Tested, Stopped      bool
 }
 
 func placeOf(r *http.Request) place {
@@ -146,7 +147,7 @@ func placeOf(r *http.Request) place {
 		}
 		return ""
 	}
-	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Stopped: q.Get("refresh") == "off"}
+	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Tested: q.Get("tested") == "all", Stopped: q.Get("refresh") == "off"}
 }
 
 func (p place) String() string {
@@ -155,6 +156,9 @@ func (p place) String() string {
 		if name != "" {
 			q.Set(key, name)
 		}
+	}
+	if p.Tested {
+		q.Set("tested", "all")
 	}
 	if p.Stopped {
 		q.Set("refresh", "off")
@@ -199,11 +203,13 @@ func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
 	if v.Listing, err = a.list(r); err != nil {
 		status, v.Error = http.StatusBadGateway, "Can't reach the print server."
 	} else {
-		next.Added, next.Removed = "", ""
+		next.Added, next.Removed, next.Tested = "", "", false
 		if _, listed := v.Listing.find(here.Added); listed {
 			v.Done = here.Added + " is added."
 		} else if _, listed := v.Listing.find(here.Removed); here.Removed != "" && !listed {
 			v.Done = here.Removed + " is removed."
+		} else if here.Tested && len(v.Listing.Printers) > 0 {
+			v.Done = "Every printer has a test page to print. One that is off prints it once it is on again."
 		}
 	}
 	if here.Stopped {
@@ -317,6 +323,28 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 		v.Error, v.Look = unconfirmed(unread)
 	}
 	a.render(w, http.StatusBadGateway, "remove", v)
+}
+
+func (a *app) testPages(w http.ResponseWriter, r *http.Request, user string) {
+	// Not the request's context: a second press or a closed tab must not leave some printers out.
+	failed, err := a.agent.testPages(context.WithoutCancel(r.Context()))
+	if err == nil && len(failed) == 0 {
+		a.log.Info("test pages", "user", user)
+		http.Redirect(w, r, place{Tested: true}.String(), http.StatusSeeOther)
+		return
+	}
+	v := view{Title: "Not every test page was sent", Text: "The print server did not take the one for " + strings.Join(failed, ", ") + "."}
+	if err != nil {
+		a.log.Warn("test pages", "user", user, "error", err.Error())
+		if _, v.Text = explain(err); v.Text != "" {
+			v.Title = "No test page was sent"
+		} else {
+			v.Title, v.Text = "Can't reach the print server", "Test pages may be on their way. Look at the printers before you try again."
+		}
+	} else {
+		a.log.Warn("test pages", "user", user, "failed", strings.Join(failed, ", "))
+	}
+	a.message(w, r, http.StatusBadGateway, v)
 }
 
 func (a *app) message(w http.ResponseWriter, r *http.Request, status int, v view) {
