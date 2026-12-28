@@ -125,15 +125,10 @@ func (a *agent) add(ctx context.Context, name, address string) error {
 	return a.call(ctx, agentChangeTimeout, http.MethodPost, "/v1/printers", map[string]string{"name": name, "address": address}, nil)
 }
 
-// testPages prints a test page on every queue and gives the names of those that did not take it.
-func (a *agent) testPages(ctx context.Context) ([]string, error) {
-	var out struct {
-		Failed []string `json:"failed"`
-	}
-	err := a.call(ctx, agentChangeTimeout, http.MethodPost, "/v1/test-pages", nil, &out)
-	return out.Failed, err
-}
-
 func (a *agent) remove(ctx context.Context, name string) error {
 	return a.call(ctx, agentChangeTimeout, http.MethodDelete, "/v1/printers/"+url.PathEscape(name), nil, nil)
+}
+
+func (a *agent) testPage(ctx context.Context, name string) error {
+	return a.call(ctx, agentChangeTimeout, http.MethodPost, "/v1/printers/"+url.PathEscape(name)+"/test-page", nil, nil)
 }
