@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
+<header{{if .Asked}} inert{{end}}>
 <a class="brand" href="/">Print queue</a>
 {{if .User}}<form method="post" action="/sign-out"><span class="meta">{{.User}}</span> <button class="quiet">Sign out</button></form>{{end}}
 </header>

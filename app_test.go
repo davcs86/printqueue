@@ -271,8 +271,8 @@ func TestNothingWithoutASession(t *testing.T) {
 			}
 		}
 	}
-	if res := f.do("POST", "/test-pages", nil, origin); res.StatusCode != 401 {
-		t.Errorf("POST /test-pages: %d", res.StatusCode)
+	if res := f.do("POST", "/printers/office/test-page", nil, origin); res.StatusCode != 401 {
+		t.Errorf("POST a test page: %d", res.StatusCode)
 	}
 	f.app.now = func() time.Time { return time.Now().Add(sessionLength + time.Second) }
 	if res := f.do("GET", "/", nil, "", good); res.StatusCode != 302 {
@@ -425,7 +425,7 @@ func TestAnotherSitesFormIsRefused(t *testing.T) {
 	f := setup(t)
 	c := f.session()
 	for _, from := range []string{"", "null", "https://evil.example.com", "http://print.example.com", origin + ".evil.example"} {
-		for _, path := range []string{"/add", "/printers/office/remove", "/test-pages", "/sign-out"} {
+		for _, path := range []string{"/add", "/printers/office/remove", "/printers/office/test-page", "/sign-out"} {
 			if res := f.do("POST", path, url.Values{"name": {"a"}}, from, c); res.StatusCode != 403 {
 				t.Errorf("Origin %q: POST %s: %d", from, path, res.StatusCode)
 			}
@@ -528,7 +528,7 @@ func TestTheListsAddressSaysWhatItShowsAndWhereTheRefreshGoes(t *testing.T) {
 		`Not refreshing. <a class="link" href="%s">Start refreshing</a>`
 	const added, removed, open = `role="status">office is added.</p>`, `role="status">photo is removed.</p>`, "3 pages"
 	const cannot, add = `role="alert">Can&#39;t reach the print server.</p>`, `href="/add"`
-	const tested = `role="status">Every printer has a test page to print. One that is off prints it once it is on again.</p>`
+	const tested = `role="status">office has a test page to print. If it is off, it prints once it is on again.</p>`
 	for _, tc := range []struct {
 		path         string
 		down         bool
@@ -544,9 +544,9 @@ func TestTheListsAddressSaysWhatItShowsAndWhereTheRefreshGoes(t *testing.T) {
 		{path: "/?added=photo", target: "/", line: stop, change: "/?added=photo&amp;refresh=off", not: []string{"is added", "role="}},
 		{path: "/?removed=photo", target: "/", line: stop, change: "/?refresh=off&amp;removed=photo", want: []string{removed}},
 		{path: "/?removed=office", target: "/", line: stop, change: "/?refresh=off&amp;removed=office", not: []string{"is removed", "role="}},
-		{path: "/?tested=all", target: "/", line: stop, change: "/?refresh=off&amp;tested=all", want: []string{tested, `href="/?jobs=office&amp;tested=all#p-office"`}},
-		{path: "/?tested=office", target: "/", line: stop, change: "/?refresh=off", not: []string{"role="}},
-		{path: "/?tested=all", down: true, target: "/?tested=all", line: stop, change: "/?refresh=off&amp;tested=all", want: []string{cannot}, not: []string{"test page"}},
+		{path: "/?tested=office", target: "/", line: stop, change: "/?refresh=off&amp;tested=office", want: []string{tested, `href="/?jobs=office&amp;tested=office#p-office"`}},
+		{path: "/?tested=photo", target: "/", line: stop, change: "/?refresh=off&amp;tested=photo", not: []string{"has a test page", "role="}},
+		{path: "/?tested=office", down: true, target: "/?tested=office", line: stop, change: "/?refresh=off&amp;tested=office", want: []string{cannot}, not: []string{"has a test page"}},
 		{path: "/?refresh=off", line: start, change: "/", want: []string{`href="/?jobs=office&amp;refresh=off#p-office"`}},
 		{path: "/?jobs=office&refresh=off&removed=photo", line: start, change: "/?jobs=office", want: []string{open, removed, `href="/?refresh=off&amp;removed=photo#p-office">Hide</a>`}},
 		{path: "/?added=%3Cscript%3E&jobs=..%2Fx&refresh=on&to=https://evil.example.com", target: "/", line: stop, change: "/?refresh=off", not: []string{"%3Cscript", "evil", "..", "role="}},
@@ -787,7 +787,7 @@ func TestAChangeIsFinishedWhateverTheBrowserDoes(t *testing.T) {
 	gone, leave := context.WithCancel(context.Background())
 	leave()
 	for path, want := range map[string]string{"/add": `POST /v1/printers {"address":"192.0.2.9","name":"den"}`, "/printers/office/remove": "DELETE /v1/printers/office ",
-		"/test-pages": "POST /v1/test-pages "} {
+		"/printers/office/test-page": "POST /v1/printers/office/test-page "} {
 		r := httptest.NewRequest("POST", origin+path, strings.NewReader("name=den&address=192.0.2.9")).WithContext(gone)
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Origin", origin)
@@ -800,53 +800,91 @@ func TestAChangeIsFinishedWhateverTheBrowserDoes(t *testing.T) {
 	}
 }
 
-func TestTheTestPagesButtonIsThereWhenThereIsAPrinter(t *testing.T) {
+func TestEachPrinterHasAButtonForATestPage(t *testing.T) {
+	f := setup(t)
+	f.agent.reply = answer(200, `{"time":1000,"printers":[{"name":"den","state":"idle"},{"name":"office","state":"idle"}]}`)
+	page := body(f.do("GET", "/?jobs=den&refresh=off", nil, "", f.session()))
+	const button = `<a class="button quiet" href="/?jobs=den&amp;refresh=off&amp;test=%s" aria-label="Print test page on %[1]s">Print test page</a>`
+	if err := inOrder(page, `id="p-den"`, fmt.Sprintf(button, "den"), `id="p-office"`, fmt.Sprintf(button, "office")); err != nil {
+		t.Errorf("%v: %s", err, page)
+	}
+	if strings.Contains(page, "<dialog") || strings.Contains(page, "inert") {
+		t.Error("a dialog nobody asked for")
+	}
+}
+
+func TestATestPageIsConfirmedInADialog(t *testing.T) {
 	f := setup(t)
 	c := f.session()
-	const button = `<form method="post" action="/test-pages"><button class="quiet">Print test pages</button></form>`
-	if page := body(f.do("GET", "/", nil, "", c)); !strings.Contains(page, button) {
-		t.Errorf("no button: %s", page)
+	for path, cancel := range map[string]string{"/?test=office": "/#p-office", "/?jobs=office&refresh=off&test=office": "/?jobs=office&amp;refresh=off#p-office"} {
+		page := body(f.do("GET", path, nil, "", c))
+		// inert keeps everything but the dialog out of reach, as no script can open it as a modal one.
+		if err := inOrder(page, "<header inert>", "<div inert>", `id="p-office"`, "</div>\n<dialog open aria-modal=\"true\" aria-labelledby=\"ask\">",
+			`<h2 id="ask">Print a test page on office?</h2>`, "<p>It is one sheet. If the printer is off, it prints once it is on again.</p>",
+			`<form class="actions" method="post" action="/printers/office/test-page"><button>Print</button> <a class="button quiet" href="`+cancel+`" autofocus>Cancel</a></form>`, "</dialog>"); err != nil {
+			t.Errorf("%s: %v: %s", path, err, page)
+		}
+		// The page's own reload would close the dialog under the reader's hands.
+		if strings.Contains(page, "http-equiv") {
+			t.Errorf("%s: the page reloads while the dialog is open", path)
+		}
 	}
-	for name, reply := range map[string]func(http.ResponseWriter, *http.Request){"no printers": answer(200, `{"time":1000,"printers":[]}`), "down": answer(500, "{}")} {
-		f.agent.reply = reply
-		if page := body(f.do("GET", "/", nil, "", c)); strings.Contains(page, "/test-pages") {
-			t.Errorf("%s: the button is there", name)
+	if len(f.agent.calls) != 2 || slices.ContainsFunc(f.agent.calls, func(call string) bool { return !strings.HasPrefix(call, "GET ") }) {
+		t.Errorf("asking already printed: %v", f.agent.calls)
+	}
+	for name, tc := range map[string]struct {
+		path  string
+		reply func(http.ResponseWriter, *http.Request)
+	}{"no such printer": {"/?test=photo", nil}, "no name": {"/?test=%3Cb%3E", nil}, "down": {"/?test=office", answer(500, "{}")}} {
+		f.agent.reply = tc.reply
+		page := body(f.do("GET", tc.path, nil, "", c))
+		if strings.Contains(page, "<dialog") || strings.Contains(page, "inert") || !strings.Contains(page, "http-equiv") {
+			t.Errorf("%s: %s", name, page)
 		}
 	}
 }
 
-func TestTestPagesSayWhatHappened(t *testing.T) {
+func TestATestPageSaysWhatHappened(t *testing.T) {
 	f := setup(t)
 	c := f.session()
+	const maybe = "The test page may be on its way. Look at the printer before you try again."
 	for name, tc := range map[string]struct {
 		status      int
 		answer      string
+		want        int
 		title, text string
 		logged      string
 	}{
-		"all":           {200, `{"failed":[]}`, "", "", `"level":"INFO","msg":"test pages","user":"alice"`},
-		"some":          {200, `{"failed":["den","<b>"]}`, "Not every test page was sent", "The print server did not take the one for den, &lt;b&gt;.", `"level":"WARN","msg":"test pages","user":"alice","failed":"den, <b>"`},
-		"busy":          {409, `{"error":"busy"}`, "No test page was sent", "Another change is running. Try again in a minute.", `"error":"the agent refused: busy"`},
-		"no CUPS":       {502, `{"error":"cups_unreachable"}`, "No test page was sent", "The print server could not do it. Try again in a minute.", `"error":"the agent refused: cups_unreachable"`},
-		"no answer":     {500, `{}`, "Can&#39;t reach the print server", "Test pages may be on their way. Look at the printers before you try again.", `"error":"the agent answered 500"`},
-		"an odd answer": {200, `[]`, "Can&#39;t reach the print server", "Test pages may be on their way. Look at the printers before you try again.", `"level":"WARN"`},
+		"printed":     {200, `{}`, 303, "", "", `"level":"INFO","msg":"test page","user":"alice","printer":"office"`},
+		"removed":     {404, `{"error":"no_such_printer"}`, 404, "No such printer", "", `"error":"the agent refused: no_such_printer"`},
+		"busy":        {409, `{"error":"busy"}`, 502, "The test page was not sent", "Another change is running. Try again in a minute.", `"error":"the agent refused: busy"`},
+		"CUPS failed": {502, `{"error":"cups_failed"}`, 502, "The test page was not sent", "The print server could not do it. Try again in a minute.", `"error":"the agent refused: cups_failed"`},
+		"no answer":   {500, `{}`, 502, "Can&#39;t reach the print server", maybe, `"level":"WARN","msg":"test page","user":"alice","printer":"office","error":"the agent answered 500"`},
 	} {
 		f.log.Reset()
 		f.agent.calls, f.agent.reply = nil, answer(tc.status, tc.answer)
-		res := f.do("POST", "/test-pages", nil, origin, c)
+		res := f.do("POST", "/printers/office/test-page", nil, origin, c)
 		page := body(res)
-		if fmt.Sprint(f.agent.calls) != "[POST /v1/test-pages ]" || !strings.Contains(f.log.String(), tc.logged) {
-			t.Errorf("%s: asked %q, logged %s", name, f.agent.calls, f.log)
+		if res.StatusCode != tc.want || fmt.Sprint(f.agent.calls) != "[POST /v1/printers/office/test-page ]" || !strings.Contains(f.log.String(), tc.logged) {
+			t.Errorf("%s: %d, asked %q, logged %s", name, res.StatusCode, f.agent.calls, f.log)
 		}
 		if tc.title == "" {
-			if res.StatusCode != 303 || res.Header.Get("Location") != "/?tested=all" {
-				t.Errorf("%s: %d %s", name, res.StatusCode, res.Header.Get("Location"))
+			if res.Header.Get("Location") != "/?tested=office" {
+				t.Errorf("%s: to %s", name, res.Header.Get("Location"))
 			}
 			continue
 		}
-		if err := inOrder(page, "alice", "<h1>"+tc.title+"</h1>", "<p>"+tc.text+"</p>", `<a class="button" href="/">Printers</a>`); err != nil || res.StatusCode != 502 {
-			t.Errorf("%s: %d %v", name, res.StatusCode, err)
+		want := []string{"alice", "<h1>" + tc.title + "</h1>", `<a class="button" href="/">Printers</a>`}
+		if tc.text != "" {
+			want = slices.Insert(want, 2, "<p>"+tc.text+"</p>")
 		}
+		if err := inOrder(page, want...); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	f.agent.calls = nil
+	if res := f.do("POST", "/printers/..%2Fx/test-page", nil, origin, c); res.StatusCode != 404 || len(f.agent.calls) != 0 {
+		t.Errorf("a name that is no name: %d, asked %q", res.StatusCode, f.agent.calls)
 	}
 }
 

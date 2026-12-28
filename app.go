@@ -72,7 +72,7 @@ func (a *app) routes() http.Handler {
 	mux.HandleFunc("POST /add", a.sameOrigin(a.signedIn(a.add)))
 	mux.HandleFunc("GET /printers/{name}/remove", a.signedIn(a.confirmRemove))
 	mux.HandleFunc("POST /printers/{name}/remove", a.sameOrigin(a.signedIn(a.remove)))
-	mux.HandleFunc("POST /test-pages", a.sameOrigin(a.signedIn(a.testPages)))
+	mux.HandleFunc("POST /printers/{name}/test-page", a.sameOrigin(a.signedIn(a.testPage)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		a.message(w, r, http.StatusNotFound, view{Title: "No such page"})
 	})
@@ -135,8 +135,10 @@ func (a *app) signedIn(next func(http.ResponseWriter, *http.Request, string)) ht
 
 // place is what the list's address says; the refresh and every link that stays on the list are built from it.
 type place struct {
-	Jobs, Added, Removed string
-	Tested, Stopped      bool
+	Jobs, Added, Removed, Tested string
+	// Test is the printer whose test page is asked about.
+	Test    string
+	Stopped bool
 }
 
 func placeOf(r *http.Request) place {
@@ -147,18 +149,15 @@ func placeOf(r *http.Request) place {
 		}
 		return ""
 	}
-	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Tested: q.Get("tested") == "all", Stopped: q.Get("refresh") == "off"}
+	return place{Jobs: name("jobs"), Added: name("added"), Removed: name("removed"), Tested: name("tested"), Test: name("test"), Stopped: q.Get("refresh") == "off"}
 }
 
 func (p place) String() string {
 	q := url.Values{}
-	for key, name := range map[string]string{"jobs": p.Jobs, "added": p.Added, "removed": p.Removed} {
+	for key, name := range map[string]string{"jobs": p.Jobs, "added": p.Added, "removed": p.Removed, "tested": p.Tested, "test": p.Test} {
 		if name != "" {
 			q.Set(key, name)
 		}
-	}
-	if p.Tested {
-		q.Set("tested", "all")
 	}
 	if p.Stopped {
 		q.Set("refresh", "off")
@@ -175,8 +174,16 @@ func (p place) WithJobs(name string) place {
 	return p
 }
 
+// WithTest is the same place with the question about one printer's test page.
+func (p place) WithTest(name string) place {
+	p.Test = name
+	return p
+}
+
 type view struct {
 	Title, User, Error string
+	// Asked is the printer whose test page the dialog asks about; empty when there is no dialog.
+	Asked string
 	// Refresh is the address the page opens again by itself; empty when it does not.
 	Refresh            string
 	StopOrStart, Place place
@@ -196,23 +203,29 @@ type view struct {
 
 func (a *app) printers(w http.ResponseWriter, r *http.Request, user string) {
 	here := placeOf(r)
-	v := view{Title: "Printers", User: user, Place: here, Server: a.c.printServer}
+	v := view{Title: "Printers", User: user, Server: a.c.printServer}
 	status, next := http.StatusOK, here
 	next.Stopped = false
 	var err error
 	if v.Listing, err = a.list(r); err != nil {
 		status, v.Error = http.StatusBadGateway, "Can't reach the print server."
 	} else {
-		next.Added, next.Removed, next.Tested = "", "", false
+		if _, listed := v.Listing.find(here.Test); listed {
+			v.Asked = here.Test
+		}
+		here.Test = ""
+		next.Added, next.Removed, next.Tested, next.Test = "", "", "", ""
 		if _, listed := v.Listing.find(here.Added); listed {
 			v.Done = here.Added + " is added."
 		} else if _, listed := v.Listing.find(here.Removed); here.Removed != "" && !listed {
 			v.Done = here.Removed + " is removed."
-		} else if here.Tested && len(v.Listing.Printers) > 0 {
-			v.Done = "Every printer has a test page to print. One that is off prints it once it is on again."
+		} else if _, listed := v.Listing.find(here.Tested); listed {
+			v.Done = here.Tested + " has a test page to print. If it is off, it prints once it is on again."
 		}
 	}
-	if here.Stopped {
+	v.Place = here
+	// The page's own reload would close the dialog.
+	if here.Stopped || v.Asked != "" {
 		v.StopOrStart = next
 	} else {
 		v.Refresh, v.StopOrStart = next.String(), here
@@ -325,24 +338,27 @@ func (a *app) remove(w http.ResponseWriter, r *http.Request, user string) {
 	a.render(w, http.StatusBadGateway, "remove", v)
 }
 
-func (a *app) testPages(w http.ResponseWriter, r *http.Request, user string) {
-	// Not the request's context: a second press or a closed tab must not leave some printers out.
-	failed, err := a.agent.testPages(context.WithoutCancel(r.Context()))
-	if err == nil && len(failed) == 0 {
-		a.log.Info("test pages", "user", user)
-		http.Redirect(w, r, place{Tested: true}.String(), http.StatusSeeOther)
+func (a *app) testPage(w http.ResponseWriter, r *http.Request, user string) {
+	name := r.PathValue("name")
+	if !validName.MatchString(name) {
+		a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
 		return
 	}
-	v := view{Title: "Not every test page was sent", Text: "The print server did not take the one for " + strings.Join(failed, ", ") + "."}
-	if err != nil {
-		a.log.Warn("test pages", "user", user, "error", err.Error())
-		if _, v.Text = explain(err); v.Text != "" {
-			v.Title = "No test page was sent"
-		} else {
-			v.Title, v.Text = "Can't reach the print server", "Test pages may be on their way. Look at the printers before you try again."
-		}
-	} else {
-		a.log.Warn("test pages", "user", user, "failed", strings.Join(failed, ", "))
+	// Not the request's context: a second press or a closed tab must not cut off a change that has begun.
+	err := a.agent.testPage(context.WithoutCancel(r.Context()), name)
+	if err == nil {
+		a.log.Info("test page", "user", user, "printer", name)
+		http.Redirect(w, r, place{Tested: name}.String(), http.StatusSeeOther)
+		return
+	}
+	a.log.Warn("test page", "user", user, "printer", name, "error", err.Error())
+	if errors.Is(err, agentError{"no_such_printer"}) {
+		a.message(w, r, http.StatusNotFound, view{Title: "No such printer"})
+		return
+	}
+	v := view{Title: "The test page was not sent"}
+	if _, v.Text = explain(err); v.Text == "" {
+		v.Title, v.Text = "Can't reach the print server", "The test page may be on its way. Look at the printer before you try again."
 	}
 	a.message(w, r, http.StatusBadGateway, v)
 }
